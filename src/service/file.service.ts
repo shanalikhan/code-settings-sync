@@ -87,11 +87,34 @@ export class FileService {
       return false;
     }
     try {
+      await FileService.CloseOpenEditorIfMatches(filePath);
       await fs.writeFile(filePath, data);
       return true;
     } catch (err) {
       console.error(err);
       return false;
+    }
+  }
+
+  private static async CloseOpenEditorIfMatches(filePath: string): Promise<void> {
+    try {
+      const normalizedPath = path.normalize(filePath);
+      const openDoc = vscode.workspace.textDocuments.find(
+        doc => path.normalize(doc.fileName) === normalizedPath
+      );
+
+      if (openDoc) {
+        if (openDoc.isDirty) {
+          await openDoc.save();
+        }
+        await vscode.window.showTextDocument(openDoc, {
+          preview: false,
+          preserveFocus: true
+        });
+        await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+      }
+    } catch (e) {
+      // Ignore editor closing issues in non-VSCode environments or test runners
     }
   }
 
