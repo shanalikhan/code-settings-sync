@@ -1,6 +1,13 @@
 import * as fs from "fs-extra";
 import * as vscode from "vscode";
 
+import {
+  changedDuringReview,
+  gistPatch,
+  planChanges,
+  SettingChange
+} from "./changePlan";
+import { chooseUpload, reviewSettings } from "./compareSettings";
 import Commons from "./commons";
 import { OsType } from "./enums";
 import localize from "./localize";
@@ -70,17 +77,25 @@ export class Sync {
     // const args = arguments;
     let github: GitHubService = null;
     const localConfig = await state.commons.InitalizeSettings();
+    const compareOnly = optArgument === "compare";
 
     if (!localConfig.customConfig.token) {
-      state.commons.webviewService.OpenLandingPage("extension.updateSettings");
+      state.commons.webviewService.OpenLandingPage(
+        compareOnly ? "extension.compareSettings" : "extension.updateSettings"
+      );
       return;
     }
 
     const allSettingFiles: File[] = [];
+    const emptySettingFiles: File[] = [];
+    let submittedFiles: File[] = [];
+    let fullSync = true;
     let uploadedExtensions: ExtensionInformation[] = [];
     const ignoredExtensions: ExtensionInformation[] = [];
     const dateNow = new Date();
-    await state.commons.HandleStopWatching();
+    if (!compareOnly) {
+      await state.commons.HandleStopWatching();
+    }
 
     try {
       localConfig.publicGist = false;
@@ -101,6 +116,10 @@ export class Sync {
     } catch (error) {
       Commons.LogException(error, state.commons.ERROR_MESSAGE, true);
       return;
+    } finally {
+      if (!compareOnly && localConfig.extConfig.autoUpload) {
+        await state.commons.HandleStartWatching();
+      }
     }
 
     async function startGitProcess(
@@ -214,6 +233,9 @@ export class Sync {
               }
             }
             allSettingFiles.push(snippetFile);
+          } else {
+            // GitHub Gists cannot store an empty file. Keep any remote copy.
+            emptySettingFiles.push(snippetFile);
           }
         }
       }
@@ -230,6 +252,10 @@ export class Sync {
       let newGIST: boolean = false;
       try {
         if (syncSetting.gist == null || syncSetting.gist === "") {
+          if (compareOnly) {
+            vscode.window.showInformationMessage(localize("compare.noGist"));
+            return;
+          }
           if (customSettings.askGistDescription) {
             customSettings.gistDescription = await state.commons.AskGistDescription();
           }
@@ -252,12 +278,26 @@ export class Sync {
           }
         }
 
-        let gistObj = await github.ReadGist(syncSetting.gist);
+        const gistObj = await github.ReadGist(syncSetting.gist);
 
         if (!gistObj) {
           return;
         }
 
+        const plan = planChanges(allSettingFiles.concat(emptySettingFiles), gistObj.data.files);
+        if (plan.incomplete.length) {
+          vscode.window.showWarningMessage(
+            localize("compare.incomplete", plan.incomplete.join(", "))
+          );
+        }
+        if (compareOnly) {
+          if (plan.changes.length) {
+            await reviewSettings(plan.changes);
+          } else {
+            vscode.window.showInformationMessage(localize("compare.noChanges"));
+          }
+          return;
+        }
         if (gistObj.data.owner !== null) {
           const gistOwnerName: string = gistObj.data.owner.login.trim();
           if (github.userName != null) {
@@ -284,35 +324,14 @@ export class Sync {
           localConfig.publicGist = true;
         }
 
-        if (
-          !allSettingFiles.some(fileToUpload => {
-            if (fileToUpload.gistName === "cloudSettings") {
-              return false;
-            }
-            if (!gistObj.data.files[fileToUpload.gistName]) {
-              return true;
-            }
-            if (
-              gistObj.data.files[fileToUpload.gistName].content !==
-              fileToUpload.content
-            ) {
-              console.info(`Sync: file ${fileToUpload.gistName} has changed`);
-              return true;
-            }
-          })
-        ) {
-          // Gist files are the same as the local files.
-          if (!localConfig.extConfig.forceUpload) {
-            vscode.window.setStatusBarMessage(
-              localize("cmd.updateSettings.info.gotLatestVersion"),
-              5000
-            );
-            // Exit early to avoid unneeded upload.
-            return;
-          }
-          // Fall through to upload code for forced upload case.
-        } else {
-          // Gist files are different from the local files.
+        if (!newGIST && !plan.changes.length) {
+          vscode.window.setStatusBarMessage(
+            localize("compare.noChanges"),
+            3000
+          );
+          return;
+        }
+        if (!newGIST) {
           const gistNewer = await github.IsGistNewer(
             syncSetting.gist,
             customSettings.lastDownload
@@ -359,8 +378,39 @@ export class Sync {
           3000
         );
 
-        gistObj = github.UpdateGIST(gistObj, allSettingFiles);
-        completed = await github.SaveGIST(gistObj.data);
+        let changes: SettingChange[] = plan.changes;
+        if (!newGIST && optArgument !== "forceUpdate") {
+          changes = await chooseUpload(changes);
+          if (!changes || !changes.length) {
+            return;
+          }
+          const current = await github.ReadGist(syncSetting.gist);
+          if (!current || changedDuringReview(changes, current.data.files)) {
+            vscode.window.showWarningMessage(localize("compare.changedAgain"));
+            return;
+          }
+        }
+        fullSync =
+          changes.length === plan.changes.length &&
+          plan.incomplete.length === 0;
+        const patch = gistPatch(changes, fileContent);
+        if (newGIST) {
+          patch.cloudSettings = { content: fileContent };
+        }
+        completed = await github.SaveGIST({
+          id: gistObj.data.id,
+          files: patch
+        });
+        submittedFiles = changes.map(
+          change =>
+            allSettingFiles.find(f => f.gistName === change.name) ||
+            new File(
+              change.name,
+              "",
+              "",
+              change.name + " (" + localize("compare.deleted") + ")"
+            )
+        );
         if (!completed) {
           vscode.window.showErrorMessage(
             localize("cmd.updateSettings.error.gistNotSave")
@@ -375,7 +425,9 @@ export class Sync {
       if (completed) {
         try {
           customSettings.lastUpload = dateNow;
-          customSettings.lastDownload = dateNow;
+          if (fullSync) {
+            customSettings.lastDownload = dateNow;
+          }
           await state.commons.SaveSettings(syncSetting);
           await state.commons.SetCustomSettings(customSettings);
           if (newGIST) {
@@ -394,12 +446,15 @@ export class Sync {
           }
 
           if (!syncSetting.quietSync) {
+            const changedExtensions = submittedFiles.some(
+              f => f.gistName === state.environment.FILE_EXTENSION_NAME
+            );
             state.commons.ShowSummaryOutput(
               true,
-              allSettingFiles,
+              submittedFiles,
               null,
-              uploadedExtensions,
-              ignoredExtensions,
+              changedExtensions ? uploadedExtensions : [],
+              changedExtensions ? ignoredExtensions : [],
               localConfig
             );
             vscode.window.setStatusBarMessage("").dispose();
@@ -409,9 +464,6 @@ export class Sync {
               localize("cmd.updateSettings.info.uploadingSuccess"),
               5000
             );
-          }
-          if (syncSetting.autoUpload) {
-            await state.commons.HandleStartWatching();
           }
         } catch (err) {
           Commons.LogException(err, state.commons.ERROR_MESSAGE, true);
