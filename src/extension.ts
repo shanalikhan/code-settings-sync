@@ -1,5 +1,6 @@
 "use strict";
 
+import { registerComparison } from "./compareSettings";
 import * as vscode from "vscode";
 import { Environment } from "./environmentPath";
 import { state } from "./state";
@@ -13,12 +14,16 @@ export async function activate(context: vscode.ExtensionContext) {
 
   sync.bootstrap();
 
+  registerComparison(context);
+  context.subscriptions.push(
+    vscode.commands.registerCommand("extension.compareSettings", () =>
+      sync.upload("compare")
+    )
+  );
   context.subscriptions.push(
     vscode.commands.registerCommand(
       "extension.updateSettings",
-      (optArgument?: string) => {
-        sync.upload.bind(sync, optArgument)();
-      }
+      (optArgument?: string) => sync.upload(optArgument)
     )
   );
   context.subscriptions.push(

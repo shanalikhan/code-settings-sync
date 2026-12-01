@@ -75,6 +75,10 @@
         "title": "%cmd.downloadSettings.title%"
       },
       {
+        "command": "extension.compareSettings",
+        "title": "%compare.command%"
+      },
+      {
         "command": "extension.updateSettings",
         "title": "%cmd.updateSettings.title%"
       },
