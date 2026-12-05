@@ -671,20 +671,33 @@ export class Sync {
                 }
               }
 
-              actionList.push(
-                FileService.WriteFile(filePath, content)
-                  .then(() => {
-                    // TODO : add Name attribute in File and show information message here with name , when required.
-                  })
-                  .catch(err => {
-                    Commons.LogException(
-                      err,
-                      state.commons.ERROR_MESSAGE,
-                      true
-                    );
-                    return;
-                  })
-              );
+              // Writing a file that is open in an editor leaves the editor
+              // buffer behind the content on disk (#396), so close it first.
+              const fileClosed = await FileService.CloseOpenFile(filePath);
+
+              if (fileClosed) {
+                actionList.push(
+                  FileService.WriteFile(filePath, content)
+                    .then(() => {
+                      // TODO : add Name attribute in File and show information message here with name , when required.
+                    })
+                    .catch(err => {
+                      Commons.LogException(
+                        err,
+                        state.commons.ERROR_MESSAGE,
+                        true
+                      );
+                      return;
+                    })
+                );
+              } else {
+                vscode.window.showWarningMessage(
+                  localize(
+                    "cmd.downloadSettings.warning.unsavedChanges",
+                    FileService.ExtractFileName(filePath)
+                  )
+                );
+              }
             }
           }
         }

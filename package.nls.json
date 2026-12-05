@@ -34,6 +34,7 @@
   "cmd.downloadSettings.info.gotLatestVersion": "Sync: You already have the latest version of saved settings.",
   "cmd.downloadSettings.error.removeExtFail": "Sync: Unable to remove some extensions.",
   "cmd.downloadSettings.error.unableSave": "Sync: Unable to save extension settings file.",
+  "cmd.downloadSettings.warning.unsavedChanges": "Sync: {0} has unsaved changes in an editor and was not overwritten. Save or close the file and download again.",
   "cmd.resetSettings.title": "Sync: Reset Extension Settings",
   "cmd.resetSettings.info.resetting": "Sync: Resetting Your Settings.",
   "cmd.resetSettings.info.settingClear": "Sync: Settings Cleared.",
