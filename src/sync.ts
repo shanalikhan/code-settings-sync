@@ -10,6 +10,10 @@ import { CustomConfig } from "./models/customConfig.model";
 import { ExtensionConfig } from "./models/extensionConfig.model";
 import { LocalConfig } from "./models/localConfig.model";
 import PragmaUtil from "./pragmaUtil";
+import {
+  DownloadWriteOutcome,
+  EditorFileService
+} from "./service/editorFile.service";
 import { File, FileService } from "./service/file.service";
 import { GitHubService } from "./service/github.service";
 import { ExtensionInformation, PluginService } from "./service/plugin.service";
@@ -471,6 +475,7 @@ export class Sync {
         customSettings.ignoreExtensions || new Array<string>();
       const updatedFiles: File[] = [];
       const actionList: Array<Promise<void | boolean>> = [];
+      const skippedDirtyFiles: string[] = [];
 
       if (res.data.public === true) {
         localSettings.publicGist = true;
@@ -672,9 +677,13 @@ export class Sync {
               }
 
               actionList.push(
-                FileService.WriteFile(filePath, content)
-                  .then(() => {
-                    // TODO : add Name attribute in File and show information message here with name , when required.
+                EditorFileService.WriteDownloadedFile(filePath, content)
+                  .then(outcome => {
+                    if (outcome === DownloadWriteOutcome.SkippedDirty) {
+                      skippedDirtyFiles.push(
+                        FileService.ExtractFileName(filePath)
+                      );
+                    }
                   })
                   .catch(err => {
                     Commons.LogException(
@@ -691,6 +700,14 @@ export class Sync {
       }
 
       await Promise.all(actionList);
+      if (skippedDirtyFiles.length > 0 && !syncSetting.quietSync) {
+        vscode.window.showWarningMessage(
+          localize(
+            "cmd.downloadSettings.warning.skippedDirtyFiles",
+            skippedDirtyFiles.join(", ")
+          )
+        );
+      }
       const settingsUpdated = await state.commons.SaveSettings(syncSetting);
       const customSettingsUpdated = await state.commons.SetCustomSettings(
         customSettings
