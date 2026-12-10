@@ -7,6 +7,7 @@ import Commons from "../../commons";
 import { CloudSettings } from "../../models/cloudSettings.model";
 import { state } from "../../state";
 import { File } from "../file.service";
+import { CreateGistChanges } from "./gistChanges";
 
 interface IEnv {
   [key: string]: string | undefined;
@@ -162,30 +163,19 @@ export class GitHubService {
   }
 
   public UpdateGIST(gistObject: any, files: File[]): any {
-    const allFiles: string[] = Object.keys(gistObject.data.files);
-    for (const fileName of allFiles) {
-      let exists = false;
-
-      for (const settingFile of files) {
-        if (settingFile.gistName === fileName) {
-          exists = true;
-        }
-      }
-
-      if (!exists && !fileName.startsWith("keybindings")) {
-        gistObject.data.files[fileName] = null;
-      }
-    }
-
-    gistObject.data = this.AddFile(files, gistObject.data);
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
-    return gistObject;
+    const changes = CreateGistChanges(gistObject.data.files, files);
+    return { data: { id: gistObject.data.id, files: changes.files } };
   }
 
   public async SaveGIST(gistObject: any): Promise<boolean> {
-    gistObject.gist_id = gistObject.id;
+    if (Object.keys(gistObject.files).length === 0) {
+      return true;
+    }
     //TODO : use github.gists.update when issue is fixed.
-    const promise = this.github.request("PATCH /gists/:gist_id", gistObject);
+    const promise = this.github.request("PATCH /gists/:gist_id", {
+      gist_id: gistObject.id,
+      files: gistObject.files
+    });
     const res = await promise.catch(err => {
       if (String(err).includes("HttpError: Not Found")) {
         return Commons.LogException(err, "Sync: Invalid Gist ID", true);

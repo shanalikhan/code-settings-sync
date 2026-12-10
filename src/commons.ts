@@ -472,7 +472,8 @@ export default class Commons {
     removedExtensions: ExtensionInformation[],
     extensionsInstallSummary: InstalledExtensionsSummary,
     ignoredExtensions: ExtensionInformation[],
-    syncSettings: LocalConfig
+    syncSettings: LocalConfig,
+    deletedFiles: string[] = []
   ) {
     if (Commons.outputChannel === null) {
       Commons.outputChannel = vscode.window.createOutputChannel(
@@ -519,6 +520,11 @@ export default class Commons {
       });
 
     outputChannel.appendLine(``);
+    if (upload && deletedFiles.length > 0) {
+      outputChannel.appendLine(`Files Deleted:`);
+      deletedFiles.forEach(name => outputChannel.appendLine(`  ${name}`));
+      outputChannel.appendLine(``);
+    }
     outputChannel.appendLine(`Extensions Ignored:`);
 
     if (!ignoredExtensions || ignoredExtensions.length === 0) {
