@@ -17,6 +17,7 @@ import {
   PluginService
 } from "../plugin.service";
 import { GitHubService } from "./github.service";
+import { CreateGistChanges } from "./gistChanges";
 
 export class GistService implements ISyncService {
   constructor(private state: IExtensionState) {}
@@ -210,6 +211,8 @@ export class GistService implements ISyncService {
       const file: File = new File(fileName, fileContent, "", fileName);
       allSettingFiles.push(file);
       let completed = false;
+      let changedFiles: File[] = [];
+      let deletedFiles: string[] = [];
       let newGIST = false;
       try {
         if (syncSetting.sortAlphabetically) {
@@ -277,23 +280,10 @@ export class GistService implements ISyncService {
         if (gistObj.data.public === true) {
           localConfig.publicGist = true;
         }
-        if (
-          !allSettingFiles.some(fileToUpload => {
-            if (fileToUpload.gistName === "cloudSettings") {
-              return false;
-            }
-            if (!gistObj.data.files[fileToUpload.gistName]) {
-              return true;
-            }
-            if (
-              gistObj.data.files[fileToUpload.gistName].content !==
-              fileToUpload.content
-            ) {
-              console.info(`Sync: file ${fileToUpload.gistName} has changed`);
-              return true;
-            }
-          })
-        ) {
+        const changes = CreateGistChanges(gistObj.data.files, allSettingFiles);
+        changedFiles = changes.changedFiles;
+        deletedFiles = changes.deletedFiles;
+        if (!changes.hasSettingsChanges) {
           // Gist files are the same as the local files.
           if (!localConfig.extConfig.forceUpload) {
             vscode.window.setStatusBarMessage(
@@ -384,11 +374,12 @@ export class GistService implements ISyncService {
           if (!syncSetting.quietSync) {
             this.state.commons.ShowSummaryOutput(
               true,
-              allSettingFiles,
+              changedFiles,
               null,
               { addedExtensions: uploadedExtensions, failedExtensions: [] },
               ignoredExtensions,
-              localConfig
+              localConfig,
+              deletedFiles
             );
             vscode.window.setStatusBarMessage("").dispose();
           } else {

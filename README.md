@@ -6,7 +6,16 @@
 [![Greenkeeper badge](https://badges.greenkeeper.io/shanalikhan/code-settings-sync.svg)](https://greenkeeper.io/)
 [![Master course](https://img.shields.io/badge/Supported%20by-VSCode%20Power%20User%20Course%20%E2%86%92-gray.svg?colorA=444444&colorB=4F44D6)](https://t.co/8BEMyhpKU5?amp=1)
 
+## Incremental Gist Uploads
+
+Existing Gists receive only added, changed and deleted files. Other-platform
+keybinding files are retained. Deletion-only changes also trigger an upload;
+timestamp-only metadata changes do not trigger one unless force upload is used.
+The upload summary lists changed files and deleted filenames, not every local
+file. File comparisons use the processed content that would actually be sent.
+
 ## Support
+
 
 While being free and open source, if you find it useful, please consider supporting it by donating via PayPal or Open Collective. If you are using it in office as a team, please ask your company to support us via Open Collective from just \$2 per month!
 
