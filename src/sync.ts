@@ -165,7 +165,8 @@ export class Sync {
   }
   public async advance() {
     const setting: ExtensionConfig = state.commons.GetSettings();
-    const customSettings: CustomConfig = await state.commons.GetCustomSettings();
+    const customSettings: CustomConfig =
+      await state.commons.GetCustomSettings();
     if (customSettings == null) {
       vscode.window
         .showInformationMessage(
@@ -311,9 +312,8 @@ export class Sync {
             return;
           }
           customSettings.customFiles[fileName] = input;
-          const done: boolean = await state.commons.SetCustomSettings(
-            customSettings
-          );
+          const done: boolean =
+            await state.commons.SetCustomSettings(customSettings);
           if (done) {
             vscode.window.showInformationMessage(
               localize("cmd.otherOptions.customizedSync.done", fileName)

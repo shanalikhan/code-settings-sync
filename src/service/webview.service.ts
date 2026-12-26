@@ -321,7 +321,7 @@ export class WebviewService {
 
   public OpenLandingPage(cmd?: string) {
     const webview = this.webviews[0];
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const releaseNotes = require("../../release-notes.json");
     const content: string = this.GenerateContent({
       content: webview.htmlContent,

@@ -109,7 +109,8 @@ export default class Commons {
 
         Object.assign(customSettings, tempObj);
         if (customSettings.githubSettings.token) {
-          customSettings.githubSettings.token = customSettings.githubSettings.token.trim();
+          customSettings.githubSettings.token =
+            customSettings.githubSettings.token.trim();
         }
       }
     } catch (e) {
@@ -183,12 +184,7 @@ export default class Commons {
         });
     } else if (
       customSettings.version <
-      Number(
-        this.state.environment
-          .getVersion()
-          .split(".")
-          .join("")
-      )
+      Number(this.state.environment.getVersion().split(".").join(""))
     ) {
       fileChanged = true;
       // #TODO : Remove this in new update
@@ -293,10 +289,7 @@ export default class Commons {
 
     if (fileChanged) {
       customSettings.version = Number(
-        this.state.environment
-          .getVersion()
-          .split(".")
-          .join("")
+        this.state.environment.getVersion().split(".").join("")
       );
       await this.SetCustomSettings(customSettings);
     }
@@ -420,7 +413,7 @@ export default class Commons {
   }
 
   // TODO: Remove eslint-disable/enable statements
-  /* eslint-disable @typescript-eslint/ban-types */
+  /* eslint-disable @typescript-eslint/no-empty-object-type, @typescript-eslint/no-wrapper-object-types, @typescript-eslint/no-unsafe-function-type */
   /**
    * IgnoreSettings
    */
@@ -453,7 +446,7 @@ export default class Commons {
       keysUpdated.push(config.update(key, ignoredSettings[key], true));
     }
   }
-  /* eslint-enable @typescript-eslint/ban-types */
+  /* eslint-enable @typescript-eslint/no-empty-object-type, @typescript-eslint/no-wrapper-object-types, @typescript-eslint/no-unsafe-function-type */
 
   /**
    * AskGistDescription
@@ -475,9 +468,8 @@ export default class Commons {
     syncSettings: LocalConfig
   ) {
     if (Commons.outputChannel === null) {
-      Commons.outputChannel = vscode.window.createOutputChannel(
-        "Code Settings Sync"
-      );
+      Commons.outputChannel =
+        vscode.window.createOutputChannel("Code Settings Sync");
     }
 
     const outputChannel = Commons.outputChannel;

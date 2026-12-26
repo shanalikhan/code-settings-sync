@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [master, "v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm install
+      # lint, webpack build, tsc and the test suite inside a downloaded VS Code
+      - run: xvfb-run -a npm test
+      - run: npx @vscode/vsce package

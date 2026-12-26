@@ -202,9 +202,7 @@ export default class PragmaUtil {
   }
 
   public static getIgnoredBlocks(content: string): string {
-    // FIXME: test eslint(no-useless-escape)
-    // eslint-disable-next-line no-useless-escape
-    content = content.replace(/\@sync ignore/g, "@sync-ignore");
+    content = content.replace(/@sync ignore/g, "@sync-ignore");
     const ignoredLines: string[] = [];
     const lines = content.split("\n");
     let currentLine = "";
@@ -226,18 +224,22 @@ export default class PragmaUtil {
   }
 
   public static removeAllComments(text: string): string {
-    return text.replace(/(?<!["'].*)\s*(\/\/.+)|(?<!["'].*)(\/\*(.|\n)+?\*\/)(?!["'].*)(?!["'].*)/g, "");
+    return text.replace(
+      /(?<!["'].*)\s*(\/\/.+)|(?<!["'].*)(\/\*(.|\n)+?\*\/)(?!["'].*)(?!["'].*)/g,
+      ""
+    );
   }
 
-  // FIXME: test eslint(no-useless-escape)
-  // eslint-disable-next-line no-useless-escape
-  private static readonly PragmaRegExp: RegExp = /\/{2}[\s\t]*\@sync[\s\t]+(?:os=.+[\s\t]*)?(?:host=.+[\s\t]*)?(?:env=.+[\s\t]*)?/;
-  // FIXME: test eslint(no-useless-escape)
-  // eslint-disable-next-line no-useless-escape
-  private static readonly IgnorePragmaRegExp: RegExp = /\/{2}[\s\t]*\@sync-ignore/;
-  private static readonly HostPragmaWhiteSpacesSupportRegExp = /(?:host=(.+)os=)|(?:host=(.+)env=)|host=(.+)\n?/;
-  private static readonly OSPragmaWhiteSpacesSupportRegExp = /(?:os=(.+)host=)|(?:os=(.+)env=)|os=(.+)\n?/;
-  private static readonly EnvPragmaWhiteSpacesSupportRegExp = /(?:env=(.+)host=)|(?:env=(.+)os=)|env=(.+)\n?/;
+  private static readonly PragmaRegExp: RegExp =
+    /\/{2}[\s\t]*@sync[\s\t]+(?:os=.+[\s\t]*)?(?:host=.+[\s\t]*)?(?:env=.+[\s\t]*)?/;
+  private static readonly IgnorePragmaRegExp: RegExp =
+    /\/{2}[\s\t]*@sync-ignore/;
+  private static readonly HostPragmaWhiteSpacesSupportRegExp =
+    /(?:host=(.+)os=)|(?:host=(.+)env=)|host=(.+)\n?/;
+  private static readonly OSPragmaWhiteSpacesSupportRegExp =
+    /(?:os=(.+)host=)|(?:os=(.+)env=)|os=(.+)\n?/;
+  private static readonly EnvPragmaWhiteSpacesSupportRegExp =
+    /(?:env=(.+)host=)|(?:env=(.+)os=)|env=(.+)\n?/;
   // FIXME: test eslint(no-useless-escape)
   // eslint-disable-next-line no-useless-escape
   private static readonly OpenBlockRegExp = /[{\[]\s*\n*$/;

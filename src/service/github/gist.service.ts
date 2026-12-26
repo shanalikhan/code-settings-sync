@@ -23,7 +23,8 @@ export class GistService implements ISyncService {
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   public async Import(_optArgument?: unknown[]): Promise<void> {
-    const localSettings: LocalConfig = await this.state.commons.InitalizeSettings();
+    const localSettings: LocalConfig =
+      await this.state.commons.InitalizeSettings();
 
     if (
       localSettings.customConfig.githubSettings.gistSettings.downloadPublicGist
@@ -229,7 +230,8 @@ export class GistService implements ISyncService {
 
         if (syncSetting.gist == null || syncSetting.gist === "") {
           if (customSettings.githubSettings.gistSettings.askGistDescription) {
-            customSettings.githubSettings.gistSettings.gistDescription = await this.state.commons.AskGistDescription();
+            customSettings.githubSettings.gistSettings.gistDescription =
+              await this.state.commons.AskGistDescription();
           }
           newGIST = true;
           const gistID = await github.CreateEmptyGIST(
@@ -409,10 +411,8 @@ export class GistService implements ISyncService {
   }
 
   protected async StartDownload(localSettings: LocalConfig) {
-    const {
-      extConfig: syncSetting,
-      customConfig: customSettings
-    } = localSettings;
+    const { extConfig: syncSetting, customConfig: customSettings } =
+      localSettings;
     const github = new GitHubService(
       customSettings.githubSettings.token,
       customSettings.githubSettings.enterpriseUrl
@@ -559,9 +559,8 @@ export class GistService implements ISyncService {
 
             try {
               if (!syncSetting.quietSync) {
-                Commons.outputChannel = vscode.window.createOutputChannel(
-                  "Code Settings Sync"
-                );
+                Commons.outputChannel =
+                  vscode.window.createOutputChannel("Code Settings Sync");
                 Commons.outputChannel.clear();
                 Commons.outputChannel.appendLine(
                   `Realtime Extension Download Summary`
@@ -659,9 +658,8 @@ export class GistService implements ISyncService {
 
     await Promise.all(actionList);
     const settingsUpdated = await this.state.commons.SaveSettings(syncSetting);
-    const customSettingsUpdated = await this.state.commons.SetCustomSettings(
-      customSettings
-    );
+    const customSettingsUpdated =
+      await this.state.commons.SetCustomSettings(customSettings);
     if (settingsUpdated && customSettingsUpdated) {
       if (!syncSetting.quietSync) {
         this.state.commons.ShowSummaryOutput(

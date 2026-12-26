@@ -1,4 +1,4 @@
-import * as express from "express";
+import express from "express";
 import * as http from "http";
 import * as vscode from "vscode";
 import fetch from "node-fetch";
@@ -24,30 +24,32 @@ export class GitHubOAuthService {
 
     this.server = http.createServer(this.app);
     this.server.on("listening", () => {
-      vscode.commands.executeCommand(
-        "vscode.open",
-        vscode.Uri.parse(url)
-      );
+      vscode.commands.executeCommand("vscode.open", vscode.Uri.parse(url));
     });
     this.server.on("error", (err: NodeJS.ErrnoException) => {
-      const message = err.code === "EADDRINUSE"
-        ? localize("common.error.oauthPortConflict", this.port)
-        : localize("common.error.oauthError", err.code, err.message);
+      const message =
+        err.code === "EADDRINUSE"
+          ? localize("common.error.oauthPortConflict", this.port)
+          : localize("common.error.oauthError", err.code, err.message);
       const troubleshooting = localize("common.button.troubleshooting");
-      vscode.window.showErrorMessage(message, troubleshooting).then((selected) => {
-        if (selected !== troubleshooting) return;
-        vscode.commands.executeCommand(
-          "vscode.open",
-          vscode.Uri.parse("https://github.com/shanalikhan/code-settings-sync/wiki/Troubleshooting")
-        );
-      });
+      vscode.window
+        .showErrorMessage(message, troubleshooting)
+        .then(selected => {
+          if (selected !== troubleshooting) return;
+          vscode.commands.executeCommand(
+            "vscode.open",
+            vscode.Uri.parse(
+              "https://github.com/shanalikhan/code-settings-sync/wiki/Troubleshooting"
+            )
+          );
+        });
     });
     this.server.listen(this.port);
 
     this.app.get("/callback", async (req, res) => {
       try {
         const params = new URLSearchParams(
-          await (await this.getToken(req.param("code"), host)).text()
+          await (await this.getToken(req.query.code as string, host)).text()
         );
 
         res.send(`
