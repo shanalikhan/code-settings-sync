@@ -13,3 +13,8 @@ debug.log
 scripts
 webpack.config.js
 *.log
+.vscode-test/**
+eslint.config.mjs
+configs/**
+.gitattributes
+.prettierrc.json

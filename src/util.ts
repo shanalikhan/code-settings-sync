@@ -16,7 +16,7 @@ export class Util {
   public static promisify(
     fn: (...args: any[]) => any
   ): (...whatever: any[]) => Promise<any> {
-    return function(...argv) {
+    return function (...argv) {
       return new Promise((resolve, reject) => {
         fn.call(this, ...argv, (err, data) => {
           if (err) {

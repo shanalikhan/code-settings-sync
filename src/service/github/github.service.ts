@@ -1,7 +1,8 @@
 "use strict";
 
-import { Octokit as GitHubApi } from "@octokit/rest";
-import * as HttpsProxyAgent from "https-proxy-agent";
+import { Octokit as GitHubApi, RestEndpointMethodTypes } from "@octokit/rest";
+import { HttpsProxyAgent } from "https-proxy-agent";
+import fetch from "node-fetch";
 import * as vscode from "vscode";
 import Commons from "../../commons";
 import { CloudSettings } from "../../models/cloudSettings.model";
@@ -47,7 +48,7 @@ export class GitHubService {
   };
 
   constructor(userToken: string, basePath: string) {
-    const githubApiConfig: GitHubApi.Options = {};
+    const githubApiConfig: ConstructorParameters<typeof GitHubApi>[0] = {};
 
     const proxyURL: string =
       vscode.workspace.getConfiguration("http").get("proxy") ||
@@ -58,7 +59,11 @@ export class GitHubService {
     }
 
     if (proxyURL) {
-      githubApiConfig.agent = new HttpsProxyAgent(proxyURL);
+      // Octokit uses native fetch, which takes no agent, so proxy through node-fetch
+      const agent = new HttpsProxyAgent(proxyURL);
+      githubApiConfig.request = {
+        fetch: (url: string, opts: any) => fetch(url, { ...opts, agent })
+      };
     }
 
     if (userToken !== null && userToken !== "") {
@@ -124,10 +129,9 @@ export class GitHubService {
     }
   }
 
-  // This should return GitHubApi.Response<GitHubApi.GistsGetResponse> but Types are wrong
   public async ReadGist(
     GIST: string
-  ): Promise<GitHubApi.Response<GitHubApi.GistsGetResponse>> {
+  ): Promise<RestEndpointMethodTypes["gists"]["get"]["response"]> {
     const promise = this.github.gists.get({ gist_id: GIST });
     const res = await promise.catch(err => {
       if (String(err).includes("HttpError: Not Found")) {

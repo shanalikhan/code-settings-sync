@@ -12,7 +12,7 @@ export class CustomConfig {
     "projects_cache_git.json",
     "projects_cache_svn.json",
     "gpm_projects.json",
-    "gpm-recentItems.json",
+    "gpm-recentItems.json"
   ];
   public ignoreUploadFolders: string[] = [
     "workspaceStorage",
@@ -23,13 +23,7 @@ export class CustomConfig {
   public ignoreExtensions: string[] = [];
   public githubSettings: GitHubConfig = new GitHubConfig();
 
-
-  public version = Number(
-    state.environment
-      .getVersion()
-      .split(".")
-      .join("")
-  );
+  public version = Number(state.environment.getVersion().split(".").join(""));
   public supportedFileExtensions: string[] = ["json", "code-snippets"];
   public disableUpdateMessage = false;
   public customFiles: { [key: string]: string } = {};

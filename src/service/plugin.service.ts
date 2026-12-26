@@ -236,8 +236,9 @@ export class PluginService {
         notificationCallBack("");
         notificationCallBack(`[x] - EXTENSION: ${ext.name} INSTALLED.`);
         notificationCallBack(
-          `      ${missingExtensions.indexOf(ext) +
-            1} OF ${missingExtensionsCount} INSTALLED`,
+          `      ${
+            missingExtensions.indexOf(ext) + 1
+          } OF ${missingExtensionsCount} INSTALLED`,
           true
         );
         notificationCallBack("");
