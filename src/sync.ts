@@ -623,6 +623,15 @@ export class Sync {
               } catch (err) {
                 throw new Error(err);
               }
+
+              // Apply the synced enabled/disabled state (#143). Runs
+              // after installing so newly installed extensions that are
+              // disabled remotely do not stay enabled locally.
+              try {
+                PluginService.ApplyDisabledState(content, ignoredExtensions);
+              } catch (err) {
+                console.error(err);
+              }
             }
           } else {
             writeFile = true;
