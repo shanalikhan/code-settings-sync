@@ -1,5 +1,13 @@
 "use strict";
 import * as vscode from "vscode";
+import { execFileSync } from "child_process";
+import {
+  computeDisabledIds,
+  extensionId,
+  parseExtensionListOutput,
+  planDisableActions,
+  splitExtensionId
+} from "./disabledExtensions";
 
 export class ExtensionInformation {
   public static fromJSON(text: string) {
@@ -20,6 +28,8 @@ export class ExtensionInformation {
       item.name = obj.name;
       item.publisher = obj.publisher;
       item.version = obj.version;
+      // Gists created before disabled-extension support have no flag.
+      item.enabled = obj.enabled !== false;
       return item;
     } catch (err) {
       throw new Error(err);
@@ -46,6 +56,7 @@ export class ExtensionInformation {
         item.name = obj.name;
         item.publisher = obj.publisher;
         item.version = obj.version;
+        item.enabled = obj.enabled !== false;
 
         if (item.name !== "code-settings-sync") {
           extList.push(item);
@@ -62,6 +73,7 @@ export class ExtensionInformation {
   public name: string;
   public version: string;
   public publisher: string;
+  public enabled: boolean = true;
 }
 
 export class ExtensionMetadata {
@@ -122,8 +134,29 @@ export class PluginService {
     );
   }
 
+  /**
+   * Ids of every installed extension (enabled + disabled) according to
+   * the VS Code CLI, or null when no CLI is available (e.g. OSS builds).
+   * The extension API alone cannot see disabled extensions (#143).
+   */
+  public static ListInstalledExtensionIds(): string[] | null {
+    const candidates = ["code", "code-insiders", "codium", "cursor"];
+    for (const cmd of candidates) {
+      try {
+        const output = execFileSync(cmd, ["--list-extensions"], {
+          encoding: "utf8",
+          timeout: 10000
+        });
+        return parseExtensionListOutput(output.toString());
+      } catch (err) {
+        // Try the next candidate; absence of a CLI is not fatal.
+      }
+    }
+    return null;
+  }
+
   public static CreateExtensionList() {
-    return vscode.extensions.all
+    const enabledList = vscode.extensions.all
       .filter(ext => !ext.packageJSON.isBuiltin)
       .map(ext => {
         const meta = ext.packageJSON.__metadata || {
@@ -144,8 +177,68 @@ export class PluginService {
         info.name = ext.packageJSON.name;
         info.publisher = ext.packageJSON.publisher;
         info.version = ext.packageJSON.version;
+        info.enabled = true;
         return info;
       });
+
+    const installedIds = PluginService.ListInstalledExtensionIds();
+    if (!installedIds) {
+      return enabledList;
+    }
+    const disabledIds = computeDisabledIds(
+      installedIds,
+      enabledList.map(ext => extensionId(ext.publisher, ext.name))
+    );
+    const disabledList = disabledIds
+      .map(id => splitExtensionId(id))
+      .filter(parts => parts !== null && parts.name !== "code-settings-sync")
+      .map(parts => {
+        const info = new ExtensionInformation();
+        info.metadata = new ExtensionMetadata("", "", "", "", "", "");
+        info.publisher = (parts as { publisher: string }).publisher;
+        info.name = (parts as { name: string }).name;
+        info.version = "";
+        info.enabled = false;
+        return info;
+      });
+    return enabledList.concat(disabledList);
+  }
+
+  /**
+   * Disable locally every extension the remote list marks as disabled.
+   * There is no VS Code API for this, so the CLI is used; when no CLI is
+   * available the state simply is not applied (previous behaviour).
+   * Returns the ids that were disabled.
+   */
+  public static ApplyDisabledState(
+    extensionsJson: string,
+    ignoredExtensions: string[]
+  ): string[] {
+    const remote = ExtensionInformation.fromJSONList(extensionsJson);
+    const localEnabledIds = vscode.extensions.all
+      .filter(ext => !ext.packageJSON.isBuiltin)
+      .map(ext => ext.id);
+    const toDisable = planDisableActions(
+      remote,
+      localEnabledIds,
+      ignoredExtensions
+    );
+    const applied: string[] = [];
+    for (const id of toDisable) {
+      for (const cmd of ["code", "code-insiders", "codium", "cursor"]) {
+        try {
+          execFileSync(cmd, ["--disable-extension", id], {
+            encoding: "utf8",
+            timeout: 10000
+          });
+          applied.push(id);
+          break;
+        } catch (err) {
+          // Try next CLI candidate.
+        }
+      }
+    }
+    return applied;
   }
 
   public static async DeleteExtension(
