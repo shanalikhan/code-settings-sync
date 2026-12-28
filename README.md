@@ -49,6 +49,7 @@ While being free and open source, if you find it useful, please consider support
 8. Support pragmas with @sync keywords: host, os and env are supported.
 9. GUI for changing settings / logging in
 10. Allows you to Sync any file across your machines.
+11. Sync with a Git repository (GitHub, GitLab, GitHub Enterprise) instead of a Gist.
 ```
 
 ## It Syncs
@@ -212,6 +213,34 @@ You can customize the sync:
 ```
 
 I will recommend you to read the configurations details [here](https://dev.to/shanalikhan/visual-studio-code-settings-sync-configurations-mn0).
+
+
+### Git Repository Sync
+
+Instead of a GitHub Gist, your settings can be synced with any **Git repository** (GitHub, GitLab, GitHub Enterprise or a self-hosted remote). The sync backend is decided by the settings: when `sync.gitRepository` is set, settings sync with the repository, otherwise with the Gist. Both flows use the same settings page, token and upload/download commands.
+
+```json
+    "sync.gitRepository": "https://github.com/userName/settings-repo",
+    "sync.gitBranch": "master",
+    "sync.gitSubDirectory": "vscode-settings"
+```
+
+- **sync.gitRepository** - the repository URL. The `userName/repo` shorthand is expanded to `https://github.com/userName/repo.git`. SSH URLs are converted to HTTPS.
+- **sync.gitBranch** - the branch to sync (e.g. `master`, `office`). It is created on the first upload when it does not exist yet, which makes it easy to keep separate settings per machine or team.
+- **sync.gitSubDirectory** - optional. When set, the settings are stored inside this sub-directory, so the repository can keep other files (README, docs, ...) next to them.
+
+#### Authentication
+
+The GitHub token from `syncLocalSettings.json` is reused. It is embedded in the remote URL of the local clone, so clone/pull/push work without a credential helper (`x-access-token` on github.com, `oauth2` on other hosts). Make sure the token has the `repo` scope. Without a token the URL is used as-is, which keeps public repositories and existing credential helpers working.
+
+#### How it works
+
+- The repository is cloned into the extension's global storage folder (next to `globalState`), **outside** of the User folder, so the clone is never picked up by the Gist upload.
+- **Upload** collects the same files as the Gist upload (`settings.json`, keybindings, `extensions.json`, snippets, customized-sync files and `cloudSettings`), writes them into the repository, removes sync files that were deleted locally and commits and pushes. Files in the repository that are not sync artifacts are never touched or deleted.
+- **Download** force-pulls the configured branch and applies the files found in the working tree (with the same pragma processing and OS-specific keybindings rules as the Gist flow).
+- Customized-sync files are stored under a `customized_sync/` directory inside the repository (or the sub-directory).
+- Commits are authored by the extension (`Settings Sync <code-settings-sync@users.noreply.github.com>`), not by your global git identity, and a `git` executable needs to be available on the machine.
+- When the push is rejected because the remote branch moved ahead (non-fast-forward), download the settings first (or enable force upload) and upload again.
 
 
 ## Features

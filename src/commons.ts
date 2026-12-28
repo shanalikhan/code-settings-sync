@@ -1,5 +1,6 @@
 "use strict";
 import * as vscode from "vscode";
+import { SyncMethod } from "./enums";
 import { Environment } from "./environmentPath";
 import localize from "./localize";
 import { CustomConfig } from "./models/customConfig.model";
@@ -356,6 +357,16 @@ export default class Commons {
     return settings;
   }
 
+  /**
+   * The sync backend is decided by the settings: when a git repository is
+   * configured, settings sync with the repository, otherwise with a gist.
+   */
+  public GetSyncMethod(settings: ExtensionConfig): SyncMethod {
+    return settings.gitRepository && settings.gitRepository !== ""
+      ? SyncMethod.Repository
+      : SyncMethod.Gist;
+  }
+
   public async GetTokenAndSave(sett: CustomConfig): Promise<string> {
     const opt = Commons.GetInputBox(true);
 
@@ -463,16 +474,32 @@ export default class Commons {
           : "Anonymous"
       }`
     );
-    outputChannel.appendLine(`GitHub Gist: ${syncSettings.extConfig.gist}`);
-    outputChannel.appendLine(
-      `GitHub Gist Type: ${syncSettings.publicGist ? "Public" : "Secret"}`
-    );
-    outputChannel.appendLine(``);
-    if (!syncSettings.customConfig.token) {
+
+    if (syncSettings.extConfig.gitRepository) {
       outputChannel.appendLine(
-        `Anonymous Gist cannot be edited, the extension will always create a new one during upload.`
+        `Git Repository: ${syncSettings.extConfig.gitRepository}`
       );
+      outputChannel.appendLine(
+        `Git Branch: ${syncSettings.extConfig.gitBranch}`
+      );
+      if (syncSettings.extConfig.gitSubDirectory) {
+        outputChannel.appendLine(
+          `Git Sub Directory: ${syncSettings.extConfig.gitSubDirectory}`
+        );
+      }
+    } else {
+      outputChannel.appendLine(`GitHub Gist: ${syncSettings.extConfig.gist}`);
+      outputChannel.appendLine(
+        `GitHub Gist Type: ${syncSettings.publicGist ? "Public" : "Secret"}`
+      );
+      outputChannel.appendLine(``);
+      if (!syncSettings.customConfig.token) {
+        outputChannel.appendLine(
+          `Anonymous Gist cannot be edited, the extension will always create a new one during upload.`
+        );
+      }
     }
+    outputChannel.appendLine(``);
     outputChannel.appendLine(
       `Restarting Visual Studio Code may be required to apply color and file icon theme.`
     );

@@ -1,8 +1,10 @@
 import * as fs from "fs-extra";
+import * as os from "os";
+import * as path from "path";
 import * as vscode from "vscode";
 
 import Commons from "./commons";
-import { OsType } from "./enums";
+import { OsType, SyncMethod } from "./enums";
 import localize from "./localize";
 import * as lockfile from "./lockfile";
 import { CloudSettings } from "./models/cloudSettings.model";
@@ -12,8 +14,20 @@ import { LocalConfig } from "./models/localConfig.model";
 import PragmaUtil from "./pragmaUtil";
 import { File, FileService } from "./service/file.service";
 import { GitHubService } from "./service/github.service";
+import {
+  GitErrorType,
+  GitErrorUtil,
+  GitRepositoryPathUtil,
+  GitRepositoryService
+} from "./service/gitRepository.service";
 import { ExtensionInformation, PluginService } from "./service/plugin.service";
 import { state } from "./state";
+
+export interface ICollectedFiles {
+  files: File[];
+  uploadedExtensions: ExtensionInformation[];
+  ignoredExtensions: ExtensionInformation[];
+}
 
 export class Sync {
   /**
@@ -31,6 +45,10 @@ export class Sync {
         startUpCustomSetting.token != null && startUpCustomSetting.token !== "";
       const gistAvailable: boolean =
         startUpSetting.gist != null && startUpSetting.gist !== "";
+      const repositoryAvailable: boolean =
+        startUpSetting.gitRepository != null &&
+        startUpSetting.gitRepository !== "";
+      const syncTargetAvailable: boolean = gistAvailable || repositoryAvailable;
 
       if (!startUpCustomSetting.downloadPublicGist && !tokenAvailable) {
         if (state.commons.webviewService.IsLandingPageEnabled()) {
@@ -39,7 +57,7 @@ export class Sync {
         }
       }
 
-      if (gistAvailable) {
+      if (syncTargetAvailable) {
         if (startUpSetting.autoDownload) {
           vscode.commands
             .executeCommand("extension.downloadSettings")
@@ -47,14 +65,18 @@ export class Sync {
               if (
                 startUpSetting.autoUpload &&
                 tokenAvailable &&
-                gistAvailable
+                syncTargetAvailable
               ) {
                 await state.commons.HandleStartWatching();
                 return;
               }
             });
         } else {
-          if (startUpSetting.autoUpload && tokenAvailable && gistAvailable) {
+          if (
+            startUpSetting.autoUpload &&
+            tokenAvailable &&
+            syncTargetAvailable
+          ) {
             await state.commons.HandleStartWatching();
             return;
           }
@@ -62,8 +84,10 @@ export class Sync {
       }
     }
   }
+
   /**
-   * Upload setting to github gist
+   * Upload settings to github gist or to a git repository, depending on the
+   * configured sync method (issue #413).
    */
   public async upload(optArgument?: string): Promise<void> {
     // @ts-ignore
@@ -73,6 +97,18 @@ export class Sync {
 
     if (!localConfig.customConfig.token) {
       state.commons.webviewService.OpenLandingPage("extension.updateSettings");
+      return;
+    }
+
+    if (
+      state.commons.GetSyncMethod(localConfig.extConfig) ===
+      SyncMethod.Repository
+    ) {
+      try {
+        await this.uploadRepository(localConfig);
+      } catch (error) {
+        this.LogGitException(error);
+      }
       return;
     }
 
@@ -127,103 +163,17 @@ export class Sync {
         2000
       );
 
-      // var remoteList = ExtensionInformation.fromJSONList(file.content);
-      // var deletedList = PluginService.GetDeletedExtensions(uploadedExtensions);
-      if (syncSetting.syncExtensions) {
-        uploadedExtensions = PluginService.CreateExtensionList();
-        if (
-          customSettings.ignoreExtensions &&
-          customSettings.ignoreExtensions.length > 0
-        ) {
-          uploadedExtensions = uploadedExtensions.filter(extension => {
-            if (customSettings.ignoreExtensions.includes(extension.name)) {
-              ignoredExtensions.push(extension);
-              return false;
-            }
-            return true;
-          });
-        }
-        uploadedExtensions.sort((a, b) => a.name.localeCompare(b.name));
-        const extensionFileName = state.environment.FILE_EXTENSION_NAME;
-        const extensionFilePath = state.environment.FILE_EXTENSION;
-        const extensionFileContent = JSON.stringify(
-          uploadedExtensions,
-          undefined,
-          2
-        );
-        const extensionFile: File = new File(
-          extensionFileName,
-          extensionFileContent,
-          extensionFilePath,
-          extensionFileName
-        );
-        allSettingFiles.push(extensionFile);
-      }
-
-      const contentFiles = await FileService.ListFiles(
-        state.environment.USER_FOLDER,
-        customSettings
+      const collected = await this.CollectUploadFiles(
+        syncSetting,
+        customSettings,
+        dateNow
       );
-
-      const customExist: boolean = await FileService.FileExists(
-        state.environment.FILE_CUSTOMIZEDSETTINGS
-      );
-      if (customExist) {
-        const customFileKeys: string[] = Object.keys(
-          customSettings.customFiles
-        );
-        if (customFileKeys.length > 0) {
-          for (const key of customFileKeys) {
-            const val = customSettings.customFiles[key];
-            const customFile: File = await FileService.GetCustomFile(val, key);
-            if (customFile !== null) {
-              allSettingFiles.push(customFile);
-            }
-          }
-        }
-      } else {
-        Commons.LogException(null, state.commons.ERROR_MESSAGE, true);
+      if (!collected) {
         return;
       }
-      for (const snippetFile of contentFiles) {
-        if (snippetFile.fileName !== state.environment.FILE_KEYBINDING_MAC) {
-          if (snippetFile.content !== "") {
-            if (
-              snippetFile.fileName === state.environment.FILE_KEYBINDING_NAME
-            ) {
-              snippetFile.gistName =
-                state.environment.OsType === OsType.Mac &&
-                !customSettings.universalKeybindings
-                  ? state.environment.FILE_KEYBINDING_MAC
-                  : state.environment.FILE_KEYBINDING_DEFAULT;
-            }
-            if (
-              snippetFile.fileName === state.environment.FILE_SETTING_NAME ||
-              snippetFile.fileName === state.environment.FILE_KEYBINDING_MAC ||
-              snippetFile.fileName === state.environment.FILE_KEYBINDING_DEFAULT
-            ) {
-              try {
-                const parsedContent = await PragmaUtil.processBeforeUpload(
-                  snippetFile.content
-                );
-                snippetFile.content = parsedContent;
-              } catch (e) {
-                Commons.LogException(null, e.message, true);
-                console.error(e);
-                return;
-              }
-            }
-            allSettingFiles.push(snippetFile);
-          }
-        }
-      }
-
-      const extProp = new CloudSettings();
-      extProp.lastUpload = dateNow;
-      const fileName: string = state.environment.FILE_CLOUDSETTINGS_NAME;
-      const fileContent: string = JSON.stringify(extProp);
-      const file: File = new File(fileName, fileContent, "", fileName);
-      allSettingFiles.push(file);
+      allSettingFiles.push(...collected.files);
+      uploadedExtensions = collected.uploadedExtensions;
+      ignoredExtensions.push(...collected.ignoredExtensions);
 
       let completed: boolean = false;
 
@@ -419,11 +369,34 @@ export class Sync {
       }
     }
   }
+
   /**
-   * Download setting from github gist
+   * Download setting from github gist or from a git repository, depending
+   * on the configured sync method (issue #413).
    */
   public async download(): Promise<void> {
     const localSettings: LocalConfig = await state.commons.InitalizeSettings();
+
+    if (
+      state.commons.GetSyncMethod(localSettings.extConfig) ===
+      SyncMethod.Repository
+    ) {
+      if (!localSettings.extConfig.gitRepository) {
+        state.commons.webviewService.OpenLandingPage(
+          "extension.downloadSettings"
+        );
+        return;
+      }
+
+      await state.commons.HandleStopWatching();
+
+      try {
+        await this.downloadRepository(localSettings);
+      } catch (err) {
+        this.LogGitException(err);
+      }
+      return;
+    }
 
     if (
       localSettings.customConfig.downloadPublicGist
@@ -439,7 +412,11 @@ export class Sync {
     await state.commons.HandleStopWatching();
 
     try {
-      await StartDownload(localSettings.extConfig, localSettings.customConfig);
+      await StartDownload.call(
+        this,
+        localSettings.extConfig,
+        localSettings.customConfig
+      );
     } catch (err) {
       Commons.LogException(err, state.commons.ERROR_MESSAGE, true);
       return;
@@ -465,18 +442,14 @@ export class Sync {
         return;
       }
 
-      let addedExtensions: ExtensionInformation[] = [];
-      let deletedExtensions: ExtensionInformation[] = [];
-      const ignoredExtensions: string[] =
-        customSettings.ignoreExtensions || new Array<string>();
-      const updatedFiles: File[] = [];
-      const actionList: Array<Promise<void | boolean>> = [];
-
       if (res.data.public === true) {
         localSettings.publicGist = true;
       }
-      const keys = Object.keys(res.data.files);
-      if (keys.indexOf(state.environment.FILE_CLOUDSETTINGS_NAME) > -1) {
+      if (
+        Object.keys(res.data.files).indexOf(
+          state.environment.FILE_CLOUDSETTINGS_NAME
+        ) > -1
+      ) {
         const cloudSettGist: object = JSON.parse(
           res.data.files[state.environment.FILE_CLOUDSETTINGS_NAME].content
         );
@@ -519,217 +492,26 @@ export class Sync {
         customSettings.lastDownload = cloudSett.lastUpload;
       }
 
-      keys.forEach(gistName => {
-        if (res.data.files[gistName]) {
-          if (res.data.files[gistName].content) {
-            const prefix = FileService.CUSTOMIZED_SYNC_PREFIX;
-            if (gistName.indexOf(prefix) > -1) {
-              const fileName = gistName.split(prefix).join(""); // |customized_sync|.htmlhintrc => .htmlhintrc
-              if (!(fileName in customSettings.customFiles)) {
-                // syncLocalSettings.json > customFiles doesn't have key
-                return;
-              }
-              const f: File = new File(
-                fileName,
-                res.data.files[gistName].content,
-                customSettings.customFiles[fileName],
-                gistName
-              );
-              updatedFiles.push(f);
-            } else if (gistName.indexOf(".") > -1) {
-              if (customSettings.universalKeybindings) {
-                if (gistName === state.environment.FILE_KEYBINDING_MAC) {
-                  return;
-                }
-              } else {
-                if (
-                  state.environment.OsType === OsType.Mac &&
-                  gistName === state.environment.FILE_KEYBINDING_DEFAULT
-                ) {
-                  return;
-                }
-                if (
-                  state.environment.OsType !== OsType.Mac &&
-                  gistName === state.environment.FILE_KEYBINDING_MAC
-                ) {
-                  return;
-                }
-              }
-              const f: File = new File(
-                gistName,
-                res.data.files[gistName].content,
-                null,
-                gistName
-              );
-              updatedFiles.push(f);
-            }
-          }
-        } else {
-          console.log(gistName + " key in response is empty.");
-        }
-      });
-
-      for (const file of updatedFiles) {
-        let writeFile: boolean = false;
-        let content: string = file.content;
-
-        if (content !== "") {
-          if (file.gistName === state.environment.FILE_EXTENSION_NAME) {
-            if (syncSetting.syncExtensions) {
-              if (syncSetting.removeExtensions) {
-                try {
-                  deletedExtensions = await PluginService.DeleteExtensions(
-                    content,
-                    ignoredExtensions
-                  );
-                } catch (err) {
-                  vscode.window.showErrorMessage(
-                    localize("cmd.downloadSettings.error.removeExtFail")
-                  );
-                  throw new Error(err);
-                }
-              }
-
-              try {
-                if (!syncSetting.quietSync) {
-                  Commons.outputChannel = vscode.window.createOutputChannel(
-                    "Code Settings Sync"
-                  );
-                  Commons.outputChannel.clear();
-                  Commons.outputChannel.appendLine(
-                    `Realtime Extension Download Summary`
-                  );
-                  Commons.outputChannel.appendLine(`--------------------`);
-                  Commons.outputChannel.show();
-                }
-
-                addedExtensions = await PluginService.InstallExtensions(
-                  content,
-                  ignoredExtensions,
-                  (message: string, dispose: boolean) => {
-                    if (!syncSetting.quietSync) {
-                      Commons.outputChannel.appendLine(message);
-                    } else {
-                      console.log(message);
-                      if (dispose) {
-                        vscode.window.setStatusBarMessage(
-                          "Sync : " + message,
-                          3000
-                        );
-                      }
-                    }
-                  }
-                );
-              } catch (err) {
-                throw new Error(err);
-              }
-            }
-          } else {
-            writeFile = true;
-            if (
-              file.gistName === state.environment.FILE_KEYBINDING_DEFAULT ||
-              file.gistName === state.environment.FILE_KEYBINDING_MAC
-            ) {
-              let test: string = "";
-              state.environment.OsType === OsType.Mac &&
-              !customSettings.universalKeybindings
-                ? (test = state.environment.FILE_KEYBINDING_MAC)
-                : (test = state.environment.FILE_KEYBINDING_DEFAULT);
-              if (file.gistName !== test) {
-                writeFile = false;
-              }
-            }
-            if (writeFile) {
-              if (file.gistName === state.environment.FILE_KEYBINDING_MAC) {
-                file.fileName = state.environment.FILE_KEYBINDING_DEFAULT;
-              }
-              let filePath: string = "";
-              if (file.filePath !== null) {
-                filePath = await FileService.CreateCustomDirTree(file.filePath);
-              } else {
-                filePath = await FileService.CreateDirTree(
-                  state.environment.USER_FOLDER,
-                  file.fileName
-                );
-              }
-
-              if (
-                file.gistName === state.environment.FILE_SETTING_NAME ||
-                file.gistName === state.environment.FILE_KEYBINDING_MAC ||
-                file.gistName === state.environment.FILE_KEYBINDING_DEFAULT
-              ) {
-                const fileExists = await FileService.FileExists(filePath);
-
-                if (fileExists) {
-                  const localContent = await FileService.ReadFile(filePath);
-                  content = PragmaUtil.processBeforeWrite(
-                    localContent,
-                    content,
-                    state.environment.OsType,
-                    localSettings.customConfig.hostName
-                  );
-                }
-              }
-
-              actionList.push(
-                FileService.WriteFile(filePath, content)
-                  .then(() => {
-                    // TODO : add Name attribute in File and show information message here with name , when required.
-                  })
-                  .catch(err => {
-                    Commons.LogException(
-                      err,
-                      state.commons.ERROR_MESSAGE,
-                      true
-                    );
-                    return;
-                  })
-              );
-            }
-          }
-        }
-      }
-
-      await Promise.all(actionList);
-      const settingsUpdated = await state.commons.SaveSettings(syncSetting);
-      const customSettingsUpdated = await state.commons.SetCustomSettings(
+      const updatedFiles: File[] = this.BuildUpdatedFiles(
+        res.data.files,
         customSettings
       );
-      if (settingsUpdated && customSettingsUpdated) {
-        if (!syncSetting.quietSync) {
-          state.commons.ShowSummaryOutput(
-            false,
-            updatedFiles,
-            deletedExtensions,
-            addedExtensions,
-            null,
-            localSettings
-          );
-          if (deletedExtensions.length > 0 || addedExtensions.length > 0) {
-            const message = await vscode.window.showInformationMessage(
-              localize("common.prompt.restartCode"),
-              "Yes"
-            );
-            if (message === "Yes") {
-              vscode.commands.executeCommand("workbench.action.reloadWindow");
-            }
-          }
-          vscode.window.setStatusBarMessage("").dispose();
-        } else {
-          vscode.window.setStatusBarMessage("").dispose();
-          vscode.window.setStatusBarMessage(
-            localize("cmd.downloadSettings.info.downloaded"),
-            5000
-          );
-        }
-        if (syncSetting.autoUpload) {
-          await state.commons.HandleStartWatching();
-        }
-      } else {
-        vscode.window.showErrorMessage(
-          localize("cmd.downloadSettings.error.unableSave")
-        );
-      }
+
+      const appliedExtensions = await this.ApplyUpdatedFiles(
+        updatedFiles,
+        customSettings,
+        syncSetting,
+        localSettings
+      );
+
+      await this.CompleteDownload(
+        localSettings,
+        customSettings,
+        syncSetting,
+        updatedFiles,
+        appliedExtensions.addedExtensions,
+        appliedExtensions.deletedExtensions
+      );
     }
   }
   /**
@@ -1105,6 +887,692 @@ export class Sync {
       Commons.LogException(err, "Error", true);
       return;
     }
+  }
+
+  /**
+   * Download flow of the Git repository backend: clone (or repair) the
+   * repository, force-pull the configured branch and apply the files found
+   * in the working tree.
+   */
+  private async downloadRepository(localSettings: LocalConfig): Promise<void> {
+    const syncSetting = localSettings.extConfig;
+    const customSettings = localSettings.customConfig;
+    const subDirectory = syncSetting.gitSubDirectory || "";
+    const branch = syncSetting.gitBranch || "master";
+    const folder = state.environment.GIT_REPOSITORY_FOLDER;
+    const git = new GitRepositoryService();
+
+    vscode.window.setStatusBarMessage("").dispose();
+    vscode.window.setStatusBarMessage(
+      localize("cmd.downloadSettings.info.readdingRepository"),
+      2000
+    );
+
+    await git.EnsureRepository(folder, {
+      url: syncSetting.gitRepository,
+      branch,
+      token: customSettings.token
+    });
+    await git.ForcePull(folder, branch);
+
+    const cloudSettingsFile = await git.ReadRepositoryFile(
+      folder,
+      subDirectory,
+      state.environment.FILE_CLOUDSETTINGS_NAME
+    );
+    if (cloudSettingsFile && cloudSettingsFile.content !== "") {
+      const cloudSettGist: object = JSON.parse(cloudSettingsFile.content);
+      const cloudSett: CloudSettings = Object.assign(
+        new CloudSettings(),
+        cloudSettGist
+      );
+
+      const lastUploadStr: string = customSettings.lastUpload
+        ? customSettings.lastUpload.toString()
+        : "";
+      const lastDownloadStr: string = customSettings.lastDownload
+        ? customSettings.lastDownload.toString()
+        : "";
+
+      let upToDate: boolean = false;
+      if (lastDownloadStr !== "") {
+        upToDate =
+          new Date(lastDownloadStr).getTime() ===
+          new Date(cloudSett.lastUpload).getTime();
+      }
+
+      if (lastUploadStr !== "") {
+        upToDate =
+          upToDate ||
+          new Date(lastUploadStr).getTime() ===
+            new Date(cloudSett.lastUpload).getTime();
+      }
+
+      if (!syncSetting.forceDownload) {
+        if (upToDate) {
+          vscode.window.setStatusBarMessage("").dispose();
+          vscode.window.setStatusBarMessage(
+            localize("cmd.downloadSettings.info.gotLatestVersion"),
+            5000
+          );
+          return;
+        }
+      }
+      customSettings.lastDownload = cloudSett.lastUpload;
+    }
+
+    const files: { [gistName: string]: { content: string } } = {};
+    const relativeFiles = await git.ListWorkingTreeFiles(folder, subDirectory);
+    for (const relative of relativeFiles) {
+      // ignore repository files that are not sync artifacts
+      if (!this.IsSyncRepositoryPath(relative)) {
+        continue;
+      }
+      const gistName = GitRepositoryPathUtil.SegmentsToGistName(
+        relative.split("/")
+      );
+      const content = await FileService.ReadFile(
+        path.join(folder, ...relative.split("/"))
+      );
+      files[gistName] = { content };
+    }
+
+    const updatedFiles: File[] = this.BuildUpdatedFiles(files, customSettings);
+
+    const appliedExtensions = await this.ApplyUpdatedFiles(
+      updatedFiles,
+      customSettings,
+      syncSetting,
+      localSettings
+    );
+
+    await this.CompleteDownload(
+      localSettings,
+      customSettings,
+      syncSetting,
+      updatedFiles,
+      appliedExtensions.addedExtensions,
+      appliedExtensions.deletedExtensions
+    );
+  }
+
+  /**
+   * Collects every file that takes part in an upload: the extensions list,
+   * the customized-sync files, the User folder contents (with pragma
+   * processing) and the cloudSettings file. Shared by the Gist and the Git
+   * repository upload flows.
+   */
+  private async CollectUploadFiles(
+    syncSetting: ExtensionConfig,
+    customSettings: CustomConfig,
+    dateNow: Date
+  ): Promise<ICollectedFiles> {
+    const allSettingFiles: File[] = [];
+    let uploadedExtensions: ExtensionInformation[] = [];
+    const ignoredExtensions: ExtensionInformation[] = [];
+
+    // var remoteList = ExtensionInformation.fromJSONList(file.content);
+    // var deletedList = PluginService.GetDeletedExtensions(uploadedExtensions);
+    if (syncSetting.syncExtensions) {
+      uploadedExtensions = PluginService.CreateExtensionList();
+      if (
+        customSettings.ignoreExtensions &&
+        customSettings.ignoreExtensions.length > 0
+      ) {
+        uploadedExtensions = uploadedExtensions.filter(extension => {
+          if (customSettings.ignoreExtensions.includes(extension.name)) {
+            ignoredExtensions.push(extension);
+            return false;
+          }
+          return true;
+        });
+      }
+      uploadedExtensions.sort((a, b) => a.name.localeCompare(b.name));
+      const extensionFileName = state.environment.FILE_EXTENSION_NAME;
+      const extensionFilePath = state.environment.FILE_EXTENSION;
+      const extensionFileContent = JSON.stringify(
+        uploadedExtensions,
+        undefined,
+        2
+      );
+      const extensionFile: File = new File(
+        extensionFileName,
+        extensionFileContent,
+        extensionFilePath,
+        extensionFileName
+      );
+      allSettingFiles.push(extensionFile);
+    }
+
+    const contentFiles = await FileService.ListFiles(
+      state.environment.USER_FOLDER,
+      customSettings
+    );
+
+    const customExist: boolean = await FileService.FileExists(
+      state.environment.FILE_CUSTOMIZEDSETTINGS
+    );
+    if (customExist) {
+      const customFileKeys: string[] = Object.keys(customSettings.customFiles);
+      if (customFileKeys.length > 0) {
+        for (const key of customFileKeys) {
+          const val = customSettings.customFiles[key];
+          const customFile: File = await FileService.GetCustomFile(val, key);
+          if (customFile !== null) {
+            allSettingFiles.push(customFile);
+          }
+        }
+      }
+    } else {
+      Commons.LogException(null, state.commons.ERROR_MESSAGE, true);
+      return null;
+    }
+    for (const snippetFile of contentFiles) {
+      if (snippetFile.fileName !== state.environment.FILE_KEYBINDING_MAC) {
+        if (snippetFile.content !== "") {
+          if (snippetFile.fileName === state.environment.FILE_KEYBINDING_NAME) {
+            snippetFile.gistName =
+              state.environment.OsType === OsType.Mac &&
+              !customSettings.universalKeybindings
+                ? state.environment.FILE_KEYBINDING_MAC
+                : state.environment.FILE_KEYBINDING_DEFAULT;
+          }
+          if (
+            snippetFile.fileName === state.environment.FILE_SETTING_NAME ||
+            snippetFile.fileName === state.environment.FILE_KEYBINDING_MAC ||
+            snippetFile.fileName === state.environment.FILE_KEYBINDING_DEFAULT
+          ) {
+            try {
+              const parsedContent = await PragmaUtil.processBeforeUpload(
+                snippetFile.content
+              );
+              snippetFile.content = parsedContent;
+            } catch (e) {
+              Commons.LogException(null, e.message, true);
+              console.error(e);
+              return null;
+            }
+          }
+          allSettingFiles.push(snippetFile);
+        }
+      }
+    }
+
+    const extProp = new CloudSettings();
+    extProp.lastUpload = dateNow;
+    const fileName: string = state.environment.FILE_CLOUDSETTINGS_NAME;
+    const fileContent: string = JSON.stringify(extProp);
+    const file: File = new File(fileName, fileContent, "", fileName);
+    allSettingFiles.push(file);
+
+    return {
+      files: allSettingFiles,
+      uploadedExtensions,
+      ignoredExtensions
+    };
+  }
+
+  /**
+   * Upload flow of the Git repository backend: clone (or repair) the
+   * repository, write the collected files into it, commit and push.
+   */
+  private async uploadRepository(localConfig: LocalConfig): Promise<void> {
+    const syncSetting = localConfig.extConfig;
+    const customSettings = localConfig.customConfig;
+    const subDirectory = syncSetting.gitSubDirectory || "";
+    const branch = syncSetting.gitBranch || "master";
+    const folder = state.environment.GIT_REPOSITORY_FOLDER;
+    const git = new GitRepositoryService();
+    const dateNow = new Date();
+
+    await state.commons.HandleStopWatching();
+
+    vscode.window.setStatusBarMessage(
+      localize("cmd.updateSettings.info.readding"),
+      2000
+    );
+
+    const collected = await this.CollectUploadFiles(
+      syncSetting,
+      customSettings,
+      dateNow
+    );
+    if (!collected) {
+      return;
+    }
+
+    vscode.window.setStatusBarMessage(
+      localize("cmd.updateSettings.info.updatingRepository"),
+      3000
+    );
+
+    await git.EnsureRepository(folder, {
+      url: syncSetting.gitRepository,
+      branch,
+      token: customSettings.token
+    });
+
+    // The repository might be newer than the last download on this machine.
+    if (!syncSetting.forceUpload) {
+      const cloudSettingsFile = await git.ReadRepositoryFile(
+        folder,
+        subDirectory,
+        state.environment.FILE_CLOUDSETTINGS_NAME
+      );
+      if (cloudSettingsFile && cloudSettingsFile.content !== "") {
+        try {
+          const cloudSett: CloudSettings = Object.assign(
+            new CloudSettings(),
+            JSON.parse(cloudSettingsFile.content)
+          );
+          const repositoryNewer =
+            cloudSett.lastUpload &&
+            customSettings.lastDownload &&
+            new Date(cloudSett.lastUpload) >
+              new Date(customSettings.lastDownload);
+          if (repositoryNewer) {
+            const message = await vscode.window.showInformationMessage(
+              localize("common.prompt.repositoryNewer"),
+              localize("common.button.yes"),
+              localize("common.button.no")
+            );
+            if (message !== localize("common.button.yes")) {
+              vscode.window.setStatusBarMessage(
+                localize("cmd.updateSettings.info.uploadCanceled"),
+                3000
+              );
+              return;
+            }
+          }
+        } catch (err) {
+          // cloudSettings unreadable - continue with the upload.
+          console.error(err);
+        }
+      }
+    }
+
+    for (const file of collected.files) {
+      await git.WriteRepositoryFile(folder, subDirectory, file);
+    }
+
+    // Remove sync files that were deleted locally since the last upload.
+    // Files that do not look like sync artifacts (README.md, .gitignore,
+    // ...) belong to the repository itself and are kept.
+    const expectedPaths = collected.files.map(file =>
+      GitRepositoryPathUtil.GistNameToRelativePath(subDirectory, file.gistName)
+    );
+    const subDirectoryPrefix = subDirectory === "" ? "" : subDirectory + "/";
+    const trackedFiles = await git.ListTrackedFiles(folder);
+    for (const trackedFile of trackedFiles) {
+      if (expectedPaths.indexOf(trackedFile) > -1) {
+        continue;
+      }
+      if (
+        subDirectoryPrefix !== "" &&
+        trackedFile.indexOf(subDirectoryPrefix) !== 0
+      ) {
+        continue;
+      }
+      if (!this.IsSyncRepositoryPath(trackedFile)) {
+        continue;
+      }
+      await fs.remove(path.join(folder, ...trackedFile.split("/")));
+    }
+
+    const committed = await git.StageAndCommit(
+      folder,
+      `Sync settings from ${os.hostname()} (${dateNow.toISOString()})`
+    );
+
+    if (!committed) {
+      if (!syncSetting.forceUpload) {
+        vscode.window.setStatusBarMessage(
+          localize("cmd.updateSettings.info.gotLatestVersion"),
+          5000
+        );
+        await state.commons.HandleStartWatching();
+        return;
+      }
+      // Forced upload: still push in case the local commits were never
+      // pushed (e.g. the machine was offline during the last upload).
+    }
+
+    try {
+      await git.Push(folder, branch);
+    } catch (err) {
+      if (GitErrorUtil.Type(err) === GitErrorType.NonFastForward) {
+        Commons.LogException(
+          err,
+          localize("common.error.gitNonFastForward"),
+          true
+        );
+        return;
+      }
+      throw err;
+    }
+
+    customSettings.lastUpload = dateNow;
+    customSettings.lastDownload = dateNow;
+    await state.commons.SaveSettings(syncSetting);
+    await state.commons.SetCustomSettings(customSettings);
+
+    if (!syncSetting.quietSync) {
+      state.commons.ShowSummaryOutput(
+        true,
+        collected.files,
+        null,
+        collected.uploadedExtensions,
+        collected.ignoredExtensions,
+        localConfig
+      );
+      vscode.window.setStatusBarMessage("").dispose();
+    } else {
+      vscode.window.setStatusBarMessage("").dispose();
+      vscode.window.setStatusBarMessage(
+        localize("cmd.updateSettings.info.uploadingSuccess"),
+        5000
+      );
+    }
+    if (syncSetting.autoUpload) {
+      await state.commons.HandleStartWatching();
+    }
+  }
+
+  /**
+   * Turns a map of `{ gistName: { content } }` (gist API response or git
+   * repository working tree) into the list of `File`s that should be
+   * written locally, applying the customized-sync and OS-specific
+   * keybindings rules. Shared by the Gist and repository download flows.
+   */
+  private BuildUpdatedFiles(
+    files: { [gistName: string]: { content: string } },
+    customSettings: CustomConfig
+  ): File[] {
+    const updatedFiles: File[] = [];
+    const keys = Object.keys(files);
+
+    keys.forEach(gistName => {
+      if (files[gistName]) {
+        if (files[gistName].content) {
+          const prefix = FileService.CUSTOMIZED_SYNC_PREFIX;
+          if (gistName.indexOf(prefix) > -1) {
+            const fileName = gistName.split(prefix).join(""); // |customized_sync|.htmlhintrc => .htmlhintrc
+            if (!(fileName in customSettings.customFiles)) {
+              // syncLocalSettings.json > customFiles doesn't have key
+              return;
+            }
+            const f: File = new File(
+              fileName,
+              files[gistName].content,
+              customSettings.customFiles[fileName],
+              gistName
+            );
+            updatedFiles.push(f);
+          } else if (gistName.indexOf(".") > -1) {
+            if (customSettings.universalKeybindings) {
+              if (gistName === state.environment.FILE_KEYBINDING_MAC) {
+                return;
+              }
+            } else {
+              if (
+                state.environment.OsType === OsType.Mac &&
+                gistName === state.environment.FILE_KEYBINDING_DEFAULT
+              ) {
+                return;
+              }
+              if (
+                state.environment.OsType !== OsType.Mac &&
+                gistName === state.environment.FILE_KEYBINDING_MAC
+              ) {
+                return;
+              }
+            }
+            const f: File = new File(
+              gistName,
+              files[gistName].content,
+              null,
+              gistName
+            );
+            updatedFiles.push(f);
+          }
+        }
+      } else {
+        console.log(gistName + " key in response is empty.");
+      }
+    });
+
+    return updatedFiles;
+  }
+
+  /**
+   * Applies the downloaded files: installs/removes extensions and writes the
+   * remaining files into the User folder (with pragma processing for
+   * settings and keybindings). Shared by the Gist and repository download
+   * flows.
+   */
+  private async ApplyUpdatedFiles(
+    updatedFiles: File[],
+    customSettings: CustomConfig,
+    syncSetting: ExtensionConfig,
+    localSettings: LocalConfig
+  ): Promise<{
+    addedExtensions: ExtensionInformation[];
+    deletedExtensions: ExtensionInformation[];
+  }> {
+    let addedExtensions: ExtensionInformation[] = [];
+    let deletedExtensions: ExtensionInformation[] = [];
+    const ignoredExtensions: string[] =
+      customSettings.ignoreExtensions || new Array<string>();
+    const actionList: Array<Promise<void | boolean>> = [];
+
+    for (const file of updatedFiles) {
+      let writeFile: boolean = false;
+      let content: string = file.content;
+
+      if (content !== "") {
+        if (file.gistName === state.environment.FILE_EXTENSION_NAME) {
+          if (syncSetting.syncExtensions) {
+            if (syncSetting.removeExtensions) {
+              try {
+                deletedExtensions = await PluginService.DeleteExtensions(
+                  content,
+                  ignoredExtensions
+                );
+              } catch (err) {
+                vscode.window.showErrorMessage(
+                  localize("cmd.downloadSettings.error.removeExtFail")
+                );
+                throw new Error(err);
+              }
+            }
+
+            try {
+              if (!syncSetting.quietSync) {
+                Commons.outputChannel = vscode.window.createOutputChannel(
+                  "Code Settings Sync"
+                );
+                Commons.outputChannel.clear();
+                Commons.outputChannel.appendLine(
+                  `Realtime Extension Download Summary`
+                );
+                Commons.outputChannel.appendLine(`--------------------`);
+                Commons.outputChannel.show();
+              }
+
+              addedExtensions = await PluginService.InstallExtensions(
+                content,
+                ignoredExtensions,
+                (message: string, dispose: boolean) => {
+                  if (!syncSetting.quietSync) {
+                    Commons.outputChannel.appendLine(message);
+                  } else {
+                    console.log(message);
+                    if (dispose) {
+                      vscode.window.setStatusBarMessage(
+                        "Sync : " + message,
+                        3000
+                      );
+                    }
+                  }
+                }
+              );
+            } catch (err) {
+              throw new Error(err);
+            }
+          }
+        } else {
+          writeFile = true;
+          if (
+            file.gistName === state.environment.FILE_KEYBINDING_DEFAULT ||
+            file.gistName === state.environment.FILE_KEYBINDING_MAC
+          ) {
+            let test: string = "";
+            state.environment.OsType === OsType.Mac &&
+            !customSettings.universalKeybindings
+              ? (test = state.environment.FILE_KEYBINDING_MAC)
+              : (test = state.environment.FILE_KEYBINDING_DEFAULT);
+            if (file.gistName !== test) {
+              writeFile = false;
+            }
+          }
+          if (writeFile) {
+            if (file.gistName === state.environment.FILE_KEYBINDING_MAC) {
+              file.fileName = state.environment.FILE_KEYBINDING_DEFAULT;
+            }
+            let filePath: string = "";
+            if (file.filePath !== null) {
+              filePath = await FileService.CreateCustomDirTree(file.filePath);
+            } else {
+              filePath = await FileService.CreateDirTree(
+                state.environment.USER_FOLDER,
+                file.fileName
+              );
+            }
+
+            if (
+              file.gistName === state.environment.FILE_SETTING_NAME ||
+              file.gistName === state.environment.FILE_KEYBINDING_MAC ||
+              file.gistName === state.environment.FILE_KEYBINDING_DEFAULT
+            ) {
+              const fileExists = await FileService.FileExists(filePath);
+
+              if (fileExists) {
+                const localContent = await FileService.ReadFile(filePath);
+                content = PragmaUtil.processBeforeWrite(
+                  localContent,
+                  content,
+                  state.environment.OsType,
+                  localSettings.customConfig.hostName
+                );
+              }
+            }
+
+            actionList.push(
+              FileService.WriteFile(filePath, content)
+                .then(() => {
+                  // TODO : add Name attribute in File and show information message here with name , when required.
+                })
+                .catch(err => {
+                  Commons.LogException(err, state.commons.ERROR_MESSAGE, true);
+                  return;
+                })
+            );
+          }
+        }
+      }
+    }
+
+    await Promise.all(actionList);
+
+    return { addedExtensions, deletedExtensions };
+  }
+
+  /**
+   * Finishes a download: persists the settings and shows the summary page.
+   * Shared by the Gist and repository download flows.
+   */
+  private async CompleteDownload(
+    localSettings: LocalConfig,
+    customSettings: CustomConfig,
+    syncSetting: ExtensionConfig,
+    updatedFiles: File[],
+    addedExtensions: ExtensionInformation[],
+    deletedExtensions: ExtensionInformation[]
+  ): Promise<void> {
+    const settingsUpdated = await state.commons.SaveSettings(syncSetting);
+    const customSettingsUpdated = await state.commons.SetCustomSettings(
+      customSettings
+    );
+    if (settingsUpdated && customSettingsUpdated) {
+      if (!syncSetting.quietSync) {
+        state.commons.ShowSummaryOutput(
+          false,
+          updatedFiles,
+          deletedExtensions,
+          addedExtensions,
+          null,
+          localSettings
+        );
+        if (deletedExtensions.length > 0 || addedExtensions.length > 0) {
+          const message = await vscode.window.showInformationMessage(
+            localize("common.prompt.restartCode"),
+            "Yes"
+          );
+          if (message === "Yes") {
+            vscode.commands.executeCommand("workbench.action.reloadWindow");
+          }
+        }
+        vscode.window.setStatusBarMessage("").dispose();
+      } else {
+        vscode.window.setStatusBarMessage("").dispose();
+        vscode.window.setStatusBarMessage(
+          localize("cmd.downloadSettings.info.downloaded"),
+          5000
+        );
+      }
+      if (syncSetting.autoUpload) {
+        await state.commons.HandleStartWatching();
+      }
+    } else {
+      vscode.window.showErrorMessage(
+        localize("cmd.downloadSettings.error.unableSave")
+      );
+    }
+  }
+
+  /**
+   * True when a repository-relative path holds a sync artifact. Repository
+   * files that are not sync artifacts (README.md, .gitignore, ...) are
+   * ignored by both repository flows.
+   */
+  private IsSyncRepositoryPath(relativePath: string): boolean {
+    return GitRepositoryPathUtil.IsSyncPath(
+      relativePath.split("/"),
+      "snippets",
+      [
+        state.environment.FILE_SETTING_NAME,
+        state.environment.FILE_KEYBINDING_NAME,
+        state.environment.FILE_KEYBINDING_MAC,
+        state.environment.FILE_EXTENSION_NAME,
+        state.environment.FILE_LOCALE_NAME,
+        state.environment.FILE_CLOUDSETTINGS_NAME
+      ]
+    );
+  }
+
+  /**
+   * Logs a git failure with a message that describes the error type
+   * (authentication, repository not found, non-fast-forward, ...).
+   */
+  private LogGitException(error: any): void {
+    const key = GitErrorUtil.MessageKey(error);
+    Commons.LogException(
+      error,
+      key === "common.error.message"
+        ? state.commons.ERROR_MESSAGE
+        : localize(key),
+      true
+    );
   }
 
   private async getCustomFilesFromGist(
