@@ -125,7 +125,10 @@ export class GistService implements ISyncService {
             return true;
           });
         }
-        uploadedExtensions.sort((a, b) => a.name.localeCompare(b.name));
+        uploadedExtensions.sort((a, b) => {
+          const byName = a.name.localeCompare(b.name);
+          return byName !== 0 ? byName : a.publisher.localeCompare(b.publisher);
+        });
         const extensionFileName = this.state.environment.FILE_EXTENSION_NAME;
         const extensionFilePath = this.state.environment.FILE_EXTENSION;
         const extensionFileContent = JSON.stringify(
@@ -386,7 +389,7 @@ export class GistService implements ISyncService {
               true,
               allSettingFiles,
               null,
-              { addedExtensions: uploadedExtensions, failedExtensions: [] },
+              new InstalledExtensionsSummary(uploadedExtensions),
               ignoredExtensions,
               localConfig
             );
@@ -663,6 +666,14 @@ export class GistService implements ISyncService {
       customSettings
     );
     if (settingsUpdated && customSettingsUpdated) {
+      if (
+        extensionsInstallSummary &&
+        extensionsInstallSummary.failedExtensionStateChanges.length > 0
+      ) {
+        void vscode.window.showWarningMessage(
+          `Sync : Unable to update the enabled/disabled state of ${extensionsInstallSummary.failedExtensionStateChanges.length} extension(s). See the developer console for details.`
+        );
+      }
       if (!syncSetting.quietSync) {
         this.state.commons.ShowSummaryOutput(
           false,
@@ -672,10 +683,12 @@ export class GistService implements ISyncService {
           null,
           localSettings
         );
-        if (
-          deletedExtensions.length > 0 ||
-          extensionsInstallSummary.addedExtensions.length > 0
-        ) {
+        const addedOrStateChangedExtensions =
+          extensionsInstallSummary !== undefined &&
+          (extensionsInstallSummary.addedExtensions.length > 0 ||
+            extensionsInstallSummary.disabledExtensions.length > 0 ||
+            extensionsInstallSummary.enabledExtensions.length > 0);
+        if (deletedExtensions.length > 0 || addedOrStateChangedExtensions) {
           const message = await vscode.window.showInformationMessage(
             localize("common.prompt.restartCode"),
             "Yes"

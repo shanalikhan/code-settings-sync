@@ -1,84 +1,21 @@
 "use strict";
 import * as vscode from "vscode";
+import {
+  ExtensionInformation,
+  ExtensionMetadata
+} from "../models/extensionInformation.model";
+import { state } from "../state";
+import { ExtensionStateService } from "./extensionState.service";
 
-export class ExtensionInformation {
-  public static fromJSON(text: string) {
-    try {
-      // TODO: JSON.parse may throw error
-      // Throw custom error should be more friendly
-      const obj = JSON.parse(text);
-      const meta = new ExtensionMetadata(
-        obj.meta.galleryApiUrl,
-        obj.meta.id,
-        obj.meta.downloadUrl,
-        obj.meta.publisherId,
-        obj.meta.publisherDisplayName,
-        obj.meta.date
-      );
-      const item = new ExtensionInformation();
-      item.metadata = meta;
-      item.name = obj.name;
-      item.publisher = obj.publisher;
-      item.version = obj.version;
-      return item;
-    } catch (err) {
-      throw new Error(err);
-    }
-  }
-
-  public static fromJSONList(text: string) {
-    const extList: ExtensionInformation[] = [];
-    try {
-      // TODO: JSON.parse may throw error
-      // Throw custom error should be more friendly
-      const list = JSON.parse(text);
-      list.forEach(obj => {
-        const meta = new ExtensionMetadata(
-          obj.metadata.galleryApiUrl,
-          obj.metadata.id,
-          obj.metadata.downloadUrl,
-          obj.metadata.publisherId,
-          obj.metadata.publisherDisplayName,
-          obj.metadata.date
-        );
-        const item = new ExtensionInformation();
-        item.metadata = meta;
-        item.name = obj.name;
-        item.publisher = obj.publisher;
-        item.version = obj.version;
-
-        if (item.name !== "code-settings-sync") {
-          extList.push(item);
-        }
-      });
-    } catch (err) {
-      throw new Error(err);
-    }
-
-    return extList;
-  }
-
-  public metadata: ExtensionMetadata;
-  public name: string;
-  public version: string;
-  public publisher: string;
-}
-
-export class ExtensionMetadata {
-  constructor(
-    public galleryApiUrl: string,
-    public id: string,
-    public downloadUrl: string,
-    public publisherId: string,
-    public publisherDisplayName: string,
-    public date: string
-  ) {}
-}
+export { ExtensionInformation, ExtensionMetadata };
 
 export class InstalledExtensionsSummary {
   constructor(
     public addedExtensions: ExtensionInformation[] = [],
-    public failedExtensions: ExtensionInformation[] = []
+    public failedExtensions: ExtensionInformation[] = [],
+    public disabledExtensions: ExtensionInformation[] = [],
+    public enabledExtensions: ExtensionInformation[] = [],
+    public failedExtensionStateChanges: ExtensionInformation[] = []
   ) {}
 }
 
@@ -89,11 +26,10 @@ export class PluginService {
   ) {
     const remoteList = ExtensionInformation.fromJSONList(remoteExt);
     const localList = this.CreateExtensionList();
-
-    return remoteList.filter(
-      ext =>
-        !ignoredExtensions.includes(ext.name) &&
-        !localList.map(e => e.name).includes(ext.name)
+    return ExtensionStateService.GetMissingExtensions(
+      remoteList,
+      localList,
+      ignoredExtensions
     );
   }
 
@@ -102,57 +38,29 @@ export class PluginService {
     ignoredExtensions: string[]
   ) {
     const localExtensions = this.CreateExtensionList();
-
-    // for (var i = 0; i < remoteList.length; i++) {
-
-    //     var ext = remoteList[i];
-    //     var found: boolean = false;
-
-    //     for (var j = 0; j < localList.length; j++) {
-    //         var localExt = localList[j];
-    //         if (ext.name == localExt.name) {
-    //             found = true;
-    //             break;
-    //         }
-    //     }
-    //     if (!found) {
-    //         deletedList.push(localExt);
-    //     }
-
-    // }
-
-    return localExtensions.filter(
-      ext =>
-        ext.name !== "code-settings-sync" &&
-        !remoteExtensions.map(e => e.name).includes(ext.name) &&
-        !ignoredExtensions.includes(ext.name)
+    return ExtensionStateService.GetDeletedExtensions(
+      remoteExtensions,
+      localExtensions,
+      ignoredExtensions
     );
   }
 
   public static CreateExtensionList() {
-    return vscode.extensions.all
+    const apiExtensions = vscode.extensions.all
       .filter(ext => !ext.packageJSON.isBuiltin)
-      .map(ext => {
-        const meta = ext.packageJSON.__metadata || {
-          id: ext.packageJSON.uuid,
-          publisherId: ext.id,
-          publisherDisplayName: ext.packageJSON.publisher
-        };
-        const data = new ExtensionMetadata(
-          meta.galleryApiUrl,
-          meta.id,
-          meta.downloadUrl,
-          meta.publisherId,
-          meta.publisherDisplayName,
-          meta.date
-        );
-        const info = new ExtensionInformation();
-        info.metadata = data;
-        info.name = ext.packageJSON.name;
-        info.publisher = ext.packageJSON.publisher;
-        info.version = ext.packageJSON.version;
-        return info;
-      });
+      .map(ext =>
+        ExtensionStateService.CreateExtensionFromPackageJSON(
+          ext.packageJSON,
+          false
+        )
+      );
+
+    const extensionFolder =
+      state && state.environment ? state.environment.EXTENSION_FOLDER : null;
+    return ExtensionStateService.MergeFromExtensionFolder(
+      apiExtensions,
+      extensionFolder
+    );
   }
 
   public static async DeleteExtension(
@@ -199,19 +107,83 @@ export class PluginService {
     ignoredExtensions: string[],
     notificationCallBack: (...data: any[]) => void
   ): Promise<InstalledExtensionsSummary> {
-    const missingExtensions = PluginService.GetMissingExtensions(
-      extensions,
+    const remoteExtensions = ExtensionInformation.fromJSONList(extensions);
+    const localExtensions = PluginService.CreateExtensionList();
+    const missingExtensions = ExtensionStateService.GetMissingExtensions(
+      remoteExtensions,
+      localExtensions,
       ignoredExtensions
     );
+    let extensionSummary = new InstalledExtensionsSummary();
+
     if (missingExtensions.length === 0) {
       notificationCallBack("Sync : No Extensions needs to be installed.");
-      return new InstalledExtensionsSummary();
+    } else {
+      extensionSummary = await PluginService.InstallWithAPI(
+        missingExtensions,
+        notificationCallBack
+      );
     }
-    const extensionsInstallSummary = await PluginService.InstallWithAPI(
-      missingExtensions,
-      notificationCallBack
+
+    await PluginService.ApplyExtensionStates(
+      remoteExtensions,
+      localExtensions,
+      ignoredExtensions,
+      extensionSummary
     );
-    return extensionsInstallSummary;
+    return extensionSummary;
+  }
+
+  private static async ApplyExtensionStates(
+    remoteExtensions: ExtensionInformation[],
+    localExtensions: ExtensionInformation[],
+    ignoredExtensions: string[],
+    summary: InstalledExtensionsSummary
+  ): Promise<void> {
+    const failedInstallIds = summary.failedExtensions.map(ext =>
+      ExtensionStateService.GetExtensionFullName(ext)
+    );
+    const changes = ExtensionStateService.GetStateChanges(
+      remoteExtensions,
+      localExtensions,
+      ignoredExtensions,
+      failedInstallIds
+    );
+    const commands = await vscode.commands.getCommands();
+
+    for (const extension of changes.toDisable) {
+      const id = `${extension.publisher}.${extension.name}`;
+      try {
+        const command = "workbench.extensions.disableExtension";
+        if (!commands.includes(command)) {
+          throw new Error(`VS Code command unavailable: ${command}`);
+        }
+        await vscode.commands.executeCommand(command, id);
+        summary.disabledExtensions.push(extension);
+      } catch (err) {
+        summary.failedExtensionStateChanges.push(extension);
+        console.error(
+          `Sync : Unable to disable extension ${id}: ${String(err)}`
+        );
+      }
+    }
+
+    for (const extension of changes.toEnable) {
+      const id = `${extension.publisher}.${extension.name}`;
+      try {
+        const command = "workbench.extensions.enableExtension";
+        if (!commands.includes(command)) {
+          throw new Error(`VS Code command unavailable: ${command}`);
+        }
+        await vscode.commands.executeCommand(command, id);
+        summary.enabledExtensions.push(extension);
+      } catch (err) {
+        summary.failedExtensionStateChanges.push(extension);
+        console.error(
+          `Sync : Unable to enable extension ${id}: ${String(err)}`
+        );
+      }
+    }
   }
 
   public static async InstallWithAPI(
@@ -251,6 +223,6 @@ export class PluginService {
         failedExtensions.push(ext);
       }
     }
-    return { addedExtensions, failedExtensions };
+    return new InstalledExtensionsSummary(addedExtensions, failedExtensions);
   }
 }

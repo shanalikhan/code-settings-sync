@@ -565,6 +565,39 @@ export default class Commons {
       extensionsInstallSummary.failedExtensions.forEach(extn => {
         outputChannel.appendLine(`  ${extn.name} v${extn.version}`);
       });
+
+      outputChannel.appendLine(``);
+      outputChannel.appendLine(`Extensions Disabled:`);
+      if (extensionsInstallSummary.disabledExtensions.length === 0) {
+        outputChannel.appendLine(`  No extensions disabled.`);
+      } else {
+        extensionsInstallSummary.disabledExtensions.forEach(extn => {
+          outputChannel.appendLine(
+            `  ${extn.publisher}.${extn.name} v${extn.version}`
+          );
+        });
+      }
+
+      outputChannel.appendLine(``);
+      outputChannel.appendLine(`Extensions Enabled:`);
+      if (extensionsInstallSummary.enabledExtensions.length === 0) {
+        outputChannel.appendLine(`  No extensions enabled.`);
+      } else {
+        extensionsInstallSummary.enabledExtensions.forEach(extn => {
+          outputChannel.appendLine(
+            `  ${extn.publisher}.${extn.name} v${extn.version}`
+          );
+        });
+      }
+
+      if (extensionsInstallSummary.failedExtensionStateChanges.length > 0) {
+        outputChannel.appendLine(
+          `  ${extensionsInstallSummary.failedExtensionStateChanges.length} extension state changes failed.`
+        );
+        extensionsInstallSummary.failedExtensionStateChanges.forEach(extn => {
+          outputChannel.appendLine(`  ${extn.publisher}.${extn.name}`);
+        });
+      }
     }
 
     outputChannel.appendLine(`--------------------`);
