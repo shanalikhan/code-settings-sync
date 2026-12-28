@@ -104,6 +104,21 @@
           "default": "",
           "description": "%ext.config.gist%"
         },
+        "sync.gitRepository": {
+          "type": "string",
+          "default": "",
+          "description": "%ext.config.gitRepository%"
+        },
+        "sync.gitBranch": {
+          "type": "string",
+          "default": "master",
+          "description": "%ext.config.gitBranch%"
+        },
+        "sync.gitSubDirectory": {
+          "type": "string",
+          "default": "",
+          "description": "%ext.config.gitSubDirectory%"
+        },
         "sync.autoDownload": {
           "type": "boolean",
           "default": false,

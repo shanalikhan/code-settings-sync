@@ -63,6 +63,9 @@ export class Environment {
 
   public FILE_CLOUDSETTINGS_NAME: string = "cloudSettings";
 
+  public GIT_REPOSITORY_FOLDER_NAME: string = "code-settings-sync-repo";
+  public GIT_REPOSITORY_FOLDER: string = null;
+
   public FOLDER_SNIPPETS: string = null;
 
   constructor() {
@@ -192,5 +195,13 @@ export class Environment {
       this.FILE_CUSTOMIZEDSETTINGS_NAME
     );
     this.FILE_SYNC_LOCK = this.USER_FOLDER.concat(this.FILE_SYNC_LOCK_NAME);
+
+    // Local clone used by the Git repository sync backend. It lives next to
+    // the extension's global storage folder, outside of the User folder, so
+    // the clone itself is never picked up by the gist upload.
+    this.GIT_REPOSITORY_FOLDER = resolve(
+      state.context.globalStoragePath,
+      this.GIT_REPOSITORY_FOLDER_NAME
+    );
   }
 }

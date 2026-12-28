@@ -99,6 +99,27 @@ export class WebviewService {
       tooltip: localize("ext.config.gist")
     },
     {
+      name: localize("ext.config.gitRepository.name"),
+      placeholder: localize("ext.config.gitRepository.placeholder"),
+      type: UISettingType.TextInput,
+      correspondingSetting: "gitRepository",
+      tooltip: localize("ext.config.gitRepository")
+    },
+    {
+      name: localize("ext.config.gitBranch.name"),
+      placeholder: localize("ext.config.gitBranch.placeholder"),
+      type: UISettingType.TextInput,
+      correspondingSetting: "gitBranch",
+      tooltip: localize("ext.config.gitBranch")
+    },
+    {
+      name: localize("ext.config.gitSubDirectory.name"),
+      placeholder: localize("ext.config.gitSubDirectory.placeholder"),
+      type: UISettingType.TextInput,
+      correspondingSetting: "gitSubDirectory",
+      tooltip: localize("ext.config.gitSubDirectory")
+    },
+    {
       name: localize("ext.config.autoDownload.name"),
       placeholder: "",
       type: UISettingType.Checkbox,
