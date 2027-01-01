@@ -76,6 +76,19 @@ const checkboxTemplate = `<div class="custom-control custom-checkbox my-1 mr-sm-
             @tooltip
           </div>`;
 
+const selectTemplate = `<div class="form-group mb-4">
+            <label for="setting:@correspondingSetting" class="text-white-50a"
+              >@name</label
+            >
+            @tooltip
+            <select
+              class="form-control select"
+              id="setting:@correspondingSetting"
+              setting="@correspondingSetting"
+              settingType="@settingType"
+            >@options</select>
+          </div>`;
+
 const textareaTemplate = `<div class="form-group mb-3">
             <label
               for="setting:@correspondingSetting"
@@ -111,6 +124,9 @@ globalMap.forEach(settingMap => {
     case "textarea":
       template = textareaTemplate;
       break;
+    case "select":
+      template = selectTemplate;
+      break;
   }
   const html = template
     .replace(new RegExp("@name", "g"), settingMap.name)
@@ -120,7 +136,16 @@ globalMap.forEach(settingMap => {
       settingMap.correspondingSetting
     )
     .replace(new RegExp("@tooltip"), "")
-    .replace(new RegExp("@settingType", "g"), "global");
+    .replace(new RegExp("@settingType", "g"), "global")
+    .replace(
+      new RegExp("@options", "g"),
+      (settingMap.options || [])
+        .map(
+          option =>
+            `<option value="${option.value}">${option.label}</option>`
+        )
+        .join("")
+    );
   appendHTML(globalParent, html);
 });
 
@@ -223,6 +248,20 @@ $(document).ready(function() {
       vscode.postMessage({
         command: $(this).attr("setting"),
         text: val,
+        type: $(this).attr("settingType")
+      });
+    });
+  $(".select")
+    .each((i, el) => {
+      if ($(el).attr("settingType") === "global") {
+        $(el).val(_.get(globalData, $(el).attr("setting")));
+      }
+    })
+    .change(function() {
+      save();
+      vscode.postMessage({
+        command: $(this).attr("setting"),
+        text: $(this).val(),
         type: $(this).attr("settingType")
       });
     });

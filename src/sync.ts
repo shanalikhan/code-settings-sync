@@ -33,10 +33,17 @@ export class Sync {
         startUpCustomSetting.githubSettings.token !== "";
       const gistAvailable: boolean =
         startUpSetting.gist != null && startUpSetting.gist !== "";
+      const gitSettings = startUpCustomSetting.gitSettings;
+      const gitRepositoryAvailable: boolean =
+        startUpCustomSetting.syncMethod === SyncMethod.GitRepository &&
+        gitSettings != null &&
+        gitSettings.repositoryUrl != null &&
+        gitSettings.repositoryUrl !== "";
 
       if (
         !startUpCustomSetting.githubSettings.gistSettings.downloadPublicGist &&
-        !tokenAvailable
+        !tokenAvailable &&
+        startUpCustomSetting.syncMethod !== SyncMethod.GitRepository
       ) {
         if (state.commons.webviewService.IsLandingPageEnabled()) {
           state.commons.webviewService.OpenLandingPage();
@@ -44,22 +51,24 @@ export class Sync {
         }
       }
 
-      if (gistAvailable) {
+      if (gistAvailable || gitRepositoryAvailable) {
         if (startUpSetting.autoDownload) {
           vscode.commands
             .executeCommand("extension.downloadSettings")
             .then(async () => {
               if (
                 startUpSetting.autoUpload &&
-                tokenAvailable &&
-                gistAvailable
+                ((tokenAvailable && gistAvailable) || gitRepositoryAvailable)
               ) {
                 await state.watcher.HandleStartWatching();
                 return;
               }
             });
         } else {
-          if (startUpSetting.autoUpload && tokenAvailable && gistAvailable) {
+          if (
+            startUpSetting.autoUpload &&
+            ((tokenAvailable && gistAvailable) || gitRepositoryAvailable)
+          ) {
             await state.watcher.HandleStartWatching();
             return;
           }
@@ -68,15 +77,13 @@ export class Sync {
     }
   }
   /**
-   * Upload setting to github gist
+   * Upload settings to the configured sync target (GitHub gist or a
+   * plain Git repository, depending on the stored sync method).
    */
   public async upload(optArgument?: string): Promise<void> {
     // const args = arguments;
     try {
-      const service: ISyncService = FactoryService.CreateSyncService(
-        state,
-        SyncMethod.GitHubGist
-      );
+      const service: ISyncService = await this.CreateConfiguredSyncService();
       const args = new Array<string>();
       if (optArgument && optArgument === "publicGIST") {
         args.push("publicGIST");
@@ -88,19 +95,32 @@ export class Sync {
     }
   }
   /**
-   * Download setting from github gist
+   * Download settings from the configured sync target (GitHub gist or
+   * a plain Git repository, depending on the stored sync method).
    */
   public async download(): Promise<void> {
     try {
-      const service: ISyncService = FactoryService.CreateSyncService(
-        state,
-        SyncMethod.GitHubGist
-      );
+      const service: ISyncService = await this.CreateConfiguredSyncService();
       await service.Import();
     } catch (err) {
       Commons.LogException(err, state.commons.ERROR_MESSAGE, true);
       return;
     }
+  }
+  /**
+   * Creates the sync service for the sync method stored in the user
+   * settings. Falls back to the GitHub gist when nothing (or an
+   * unknown method) is stored, so existing installations keep working.
+   */
+  private async CreateConfiguredSyncService(): Promise<ISyncService> {
+    const customSettings: CustomConfig = await state.commons.GetCustomSettings();
+    const useGitRepository: boolean =
+      customSettings != null &&
+      customSettings.syncMethod === SyncMethod.GitRepository;
+    return FactoryService.CreateSyncService(
+      state,
+      useGitRepository ? SyncMethod.GitRepository : SyncMethod.GitHubGist
+    );
   }
   /**
    * Reset the setting to Sync

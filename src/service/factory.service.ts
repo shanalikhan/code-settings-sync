@@ -2,6 +2,7 @@ import { SyncMethod } from "../enums/syncMethod.enum";
 import { ISyncService } from "../models/ISyncService.model";
 import { IExtensionState } from "../models/state.model";
 import { GistService } from "./github/gist.service";
+import { GitRepositoryService } from "./git/gitRepository.service";
 
 export class FactoryService {
   public static CreateSyncService(
@@ -12,6 +13,7 @@ export class FactoryService {
     return new this.syncMethods[method](state);
   }
   private static syncMethods = {
-    [SyncMethod.GitHubGist]: GistService
+    [SyncMethod.GitHubGist]: GistService,
+    [SyncMethod.GitRepository]: GitRepositoryService
   };
 }

@@ -75,4 +75,9 @@ export class Localize {
   }
 }
 
-export default Localize.prototype.localize.bind(new Localize());
+export default Localize.prototype.localize.bind(new Localize()) as (
+  key: string,
+  // Several call sites interpolate numbers; the formatter coerces them.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ...args: any[]
+) => string;
