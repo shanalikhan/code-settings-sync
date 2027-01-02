@@ -92,6 +92,18 @@ const textareaTemplate = `<div class="form-group mb-3">
             ></textarea>
           </div>`;
 
+const selectTemplate = `<div class="form-group mb-4">
+            <label for="setting:@correspondingSetting" class="text-white-50a"
+              >@name</label
+            >
+            <select
+              class="form-control text"
+              id="setting:@correspondingSetting"
+              setting="@correspondingSetting"
+              settingType="@settingType"
+            >@options</select>
+          </div>`;
+
 const globalParent = document.getElementById("globalSettings");
 const envParent = document.getElementById("environmentSettings");
 const saveStatus = document.getElementById("saveStatus");
@@ -110,6 +122,14 @@ globalMap.forEach(settingMap => {
       break;
     case "textarea":
       template = textareaTemplate;
+      break;
+    case "select":
+      template = selectTemplate.replace(
+        "@options",
+        settingMap.options
+          .map(({ name, value }) => `<option value="${value}">${name}</option>`)
+          .join("")
+      );
       break;
   }
   const html = template

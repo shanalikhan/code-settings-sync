@@ -1,3 +1,4 @@
+import { SyncMethod } from "../enums";
 import { Environment } from "../environmentPath";
 
 export class CustomConfig {
@@ -30,4 +31,9 @@ export class CustomConfig {
   public hostName: string = null;
   public universalKeybindings: boolean = false;
   public autoUploadDelay: number = 20;
+  public syncMethod: SyncMethod = SyncMethod.Gist;
+  public repositoryUrl: string = "";
+  public repositoryBranch: string = "master";
+  public repositoryToken: string = "";
+  public repositoryCommit: string = null;
 }

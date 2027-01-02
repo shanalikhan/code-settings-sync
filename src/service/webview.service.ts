@@ -3,6 +3,7 @@ import { has, set } from "lodash";
 import { URL } from "url";
 import * as vscode from "vscode";
 import Commons from "../commons";
+import { SyncMethod } from "../enums";
 import localize from "../localize";
 import { CustomConfig } from "../models/customConfig.model";
 import { ExtensionConfig } from "../models/extensionConfig.model";
@@ -10,9 +11,44 @@ import { UISettingType } from "../models/settingType.model";
 import { IWebview } from "../models/webview.model";
 import { state } from "../state";
 import { GitHubOAuthService } from "./github.oauth.service";
+import { RepositorySetupService } from "./repositorySetup.service";
 
 export class WebviewService {
   private globalSettings = [
+    {
+      name: localize("ext.globalConfig.syncMethod.name"),
+      placeholder: "",
+      type: UISettingType.Select,
+      correspondingSetting: "syncMethod",
+      options: [
+        {
+          name: localize("cmd.otherOptions.syncMethod.gist"),
+          value: SyncMethod.Gist
+        },
+        {
+          name: localize("cmd.otherOptions.syncMethod.repository"),
+          value: SyncMethod.Repository
+        }
+      ]
+    },
+    {
+      name: localize("ext.globalConfig.repositoryUrl.name"),
+      placeholder: localize("ext.globalConfig.repositoryUrl.placeholder"),
+      type: UISettingType.TextInput,
+      correspondingSetting: "repositoryUrl"
+    },
+    {
+      name: localize("ext.globalConfig.repositoryBranch.name"),
+      placeholder: localize("ext.globalConfig.repositoryBranch.placeholder"),
+      type: UISettingType.TextInput,
+      correspondingSetting: "repositoryBranch"
+    },
+    {
+      name: localize("ext.globalConfig.repositoryToken.name"),
+      placeholder: localize("ext.globalConfig.repositoryToken.placeholder"),
+      type: UISettingType.TextInput,
+      correspondingSetting: "repositoryToken"
+    },
     {
       name: localize("ext.globalConfig.token.name"),
       placeholder: localize("ext.globalConfig.token.placeholder"),
@@ -267,7 +303,11 @@ export class WebviewService {
         );
         return;
       }
-      this.ReceiveSettingChange(message, customSettings, extSettings);
+      this.ReceiveSettingChange(
+        message,
+        await state.commons.GetCustomSettings(),
+        state.commons.GetSettings()
+      );
     });
     webview.webview = settingsPanel;
     settingsPanel.onDidDispose(() => (webview.webview = null));
@@ -363,6 +403,11 @@ export class WebviewService {
             await state.commons.GetSettings()
           );
           break;
+        case "setupRepository":
+          if ((await RepositorySetupService.SetupRepository()) && cmd) {
+            vscode.commands.executeCommand(cmd);
+          }
+          break;
         case "downloadPublicGist":
           const [extConfig, customConfig] = await Promise.all([
             state.commons.GetSettings(),
@@ -377,7 +422,8 @@ export class WebviewService {
           }
           await state.commons.SetCustomSettings({
             ...customConfig,
-            downloadPublicGist: true
+            downloadPublicGist: true,
+            syncMethod: SyncMethod.Gist
           });
           await state.commons.SaveSettings({
             ...extConfig,
