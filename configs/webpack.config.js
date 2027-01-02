@@ -37,7 +37,8 @@ const config = {
   externals: {
     vscode: "commonjs vscode",
     "vscode-fsevents": "commonjs vscode-fsevents",
-    "original-fs": "commonjs original-fs"
+    "original-fs": "commonjs original-fs",
+    "node:sqlite": "commonjs node:sqlite"
   },
   plugins: [new CleanWebpackPlugin()]
 };

@@ -6,6 +6,7 @@ import { CustomConfig } from "./models/customConfig.model";
 import { ExtensionConfig } from "./models/extensionConfig.model";
 import { LocalConfig } from "./models/localConfig.model";
 import { AutoUploadService } from "./service/autoUpload.service";
+import { IStateChange } from "./service/extensionState.service";
 import { File, FileService } from "./service/file.service";
 import { ExtensionInformation } from "./service/plugin.service";
 import { WebviewService } from "./service/webview.service";
@@ -442,7 +443,8 @@ export default class Commons {
     removedExtensions: ExtensionInformation[],
     addedExtensions: ExtensionInformation[],
     ignoredExtensions: ExtensionInformation[],
-    syncSettings: LocalConfig
+    syncSettings: LocalConfig,
+    changedState?: IStateChange
   ) {
     if (Commons.outputChannel === null) {
       Commons.outputChannel = vscode.window.createOutputChannel(
@@ -521,6 +523,22 @@ export default class Commons {
 
       addedExtensions.forEach(extn => {
         outputChannel.appendLine(`  ${extn.name} v${extn.version}`);
+      });
+    }
+
+    if (changedState) {
+      outputChannel.appendLine(``);
+      outputChannel.appendLine(`Extensions Enabled / Disabled:`);
+
+      if (changedState.enable.length + changedState.disable.length === 0) {
+        outputChannel.appendLine(`  No extensions enabled or disabled.`);
+      }
+
+      changedState.enable.forEach(id => {
+        outputChannel.appendLine(`  ${id} enabled`);
+      });
+      changedState.disable.forEach(id => {
+        outputChannel.appendLine(`  ${id} disabled`);
       });
     }
 
