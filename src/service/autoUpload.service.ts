@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { watch } from "vscode-chokidar";
+import { SyncMethod } from "../enums";
 import localize from "../localize";
 import lockfile from "../lockfile";
 import { CustomConfig } from "../models/customConfig.model";
@@ -13,6 +14,13 @@ export class AutoUploadService {
       ...customSettings.ignoreUploadFolders.map(folder => `**/${folder}/**`),
       ...customSettings.ignoreUploadFiles.map(file => `**/${file}`)
     ];
+  }
+
+  private static IsUploadAllowed(customSettings: CustomConfig): boolean {
+    return (
+      customSettings.syncMethod === SyncMethod.FileSystem ||
+      !customSettings.downloadPublicGist
+    );
   }
 
   public watching = false;
@@ -32,7 +40,7 @@ export class AutoUploadService {
           await lockfile.Lock(state.environment.FILE_SYNC_LOCK);
         }
         const customConfig = await state.commons.GetCustomSettings();
-        if (!customConfig.downloadPublicGist) {
+        if (AutoUploadService.IsUploadAllowed(customConfig)) {
           await this.InitiateAutoUpload();
         }
         await lockfile.Unlock(state.environment.FILE_SYNC_LOCK);
@@ -62,7 +70,7 @@ export class AutoUploadService {
             .slice(1);
           if (
             customConfig.supportedFileExtensions.includes(fileType) &&
-            !customConfig.downloadPublicGist
+            AutoUploadService.IsUploadAllowed(customConfig)
           ) {
             await this.InitiateAutoUpload();
           }

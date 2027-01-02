@@ -3,6 +3,7 @@ import { has, set } from "lodash";
 import { URL } from "url";
 import * as vscode from "vscode";
 import Commons from "../commons";
+import { SyncMethod } from "../enums";
 import localize from "../localize";
 import { CustomConfig } from "../models/customConfig.model";
 import { ExtensionConfig } from "../models/extensionConfig.model";
@@ -13,6 +14,28 @@ import { GitHubOAuthService } from "./github.oauth.service";
 
 export class WebviewService {
   private globalSettings = [
+    {
+      name: localize("ext.globalConfig.syncMethod.name"),
+      placeholder: "",
+      type: UISettingType.Select,
+      correspondingSetting: "syncMethod",
+      options: [
+        {
+          name: localize("cmd.otherOptions.syncMethod.gist"),
+          value: SyncMethod.Gist
+        },
+        {
+          name: localize("cmd.otherOptions.syncMethod.fileSystem"),
+          value: SyncMethod.FileSystem
+        }
+      ]
+    },
+    {
+      name: localize("ext.globalConfig.folderPath.name"),
+      placeholder: localize("ext.globalConfig.folderPath.placeholder"),
+      type: UISettingType.Folder,
+      correspondingSetting: "folderPath"
+    },
     {
       name: localize("ext.globalConfig.token.name"),
       placeholder: localize("ext.globalConfig.token.placeholder"),
@@ -241,6 +264,10 @@ export class WebviewService {
     );
     settingsPanel.webview.html = content;
     settingsPanel.webview.onDidReceiveMessage(async message => {
+      if (message === "selectFolder") {
+        await state.commons.SelectFolder();
+        return;
+      }
       if (message === "openGist") {
         const [customConfig, extConfig] = await Promise.all([
           state.commons.GetCustomSettings(),
@@ -267,7 +294,11 @@ export class WebviewService {
         );
         return;
       }
-      this.ReceiveSettingChange(message, customSettings, extSettings);
+      await this.ReceiveSettingChange(
+        message,
+        await state.commons.GetCustomSettings(),
+        state.commons.GetSettings()
+      );
     });
     webview.webview = settingsPanel;
     settingsPanel.onDidDispose(() => (webview.webview = null));
@@ -289,7 +320,7 @@ export class WebviewService {
     }
   }
 
-  public ReceiveSettingChange(
+  public async ReceiveSettingChange(
     message: {
       command: string;
       text: string;
@@ -305,11 +336,11 @@ export class WebviewService {
     if (message.type === "global") {
       if (has(customSettings, message.command)) {
         set(customSettings, message.command, value);
-        state.commons.SetCustomSettings(customSettings);
+        await state.commons.SetCustomSettings(customSettings);
       }
     } else {
       extSettings[message.command] = value;
-      state.commons.SaveSettings(extSettings);
+      await state.commons.SaveSettings(extSettings);
     }
   }
 
@@ -363,6 +394,11 @@ export class WebviewService {
             await state.commons.GetSettings()
           );
           break;
+        case "selectFolder":
+          if ((await state.commons.SelectFolder()) && cmd) {
+            vscode.commands.executeCommand(cmd);
+          }
+          break;
         case "downloadPublicGist":
           const [extConfig, customConfig] = await Promise.all([
             state.commons.GetSettings(),
@@ -377,7 +413,8 @@ export class WebviewService {
           }
           await state.commons.SetCustomSettings({
             ...customConfig,
-            downloadPublicGist: true
+            downloadPublicGist: true,
+            syncMethod: SyncMethod.Gist
           });
           await state.commons.SaveSettings({
             ...extConfig,
@@ -464,7 +501,8 @@ export class WebviewService {
     });
     return toReplace
       .reduce(
-        (acc, cur: any) => acc.replace(new RegExp(cur.find, "g"), cur.replace),
+        (acc, cur: any) =>
+          acc.replace(new RegExp(cur.find, "g"), () => cur.replace),
         options.content
       )
       .replace(

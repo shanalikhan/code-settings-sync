@@ -41,7 +41,7 @@ const textInputGroupTemplate = `<div class="mb-4">
               settingType="@settingType"
             />
             <div class="input-group-append">
-              <button class="btn btn-primary" @disabled onclick="@action" type="button" id="button-addon2">View</button>
+              <button class="btn btn-primary" @disabled onclick="@action" type="button">@button</button>
             </div>
           </div>
         </div>`;
@@ -92,6 +92,18 @@ const textareaTemplate = `<div class="form-group mb-3">
             ></textarea>
           </div>`;
 
+const selectTemplate = `<div class="form-group mb-4">
+            <label for="setting:@correspondingSetting" class="text-white-50a"
+              >@name</label
+            >
+            <select
+              class="form-control text"
+              id="setting:@correspondingSetting"
+              setting="@correspondingSetting"
+              settingType="@settingType"
+            >@options</select>
+          </div>`;
+
 const globalParent = document.getElementById("globalSettings");
 const envParent = document.getElementById("environmentSettings");
 const saveStatus = document.getElementById("saveStatus");
@@ -110,6 +122,20 @@ globalMap.forEach(settingMap => {
       break;
     case "textarea":
       template = textareaTemplate;
+      break;
+    case "select":
+      template = selectTemplate.replace(
+        "@options",
+        settingMap.options
+          .map(({ name, value }) => `<option value="${value}">${name}</option>`)
+          .join("")
+      );
+      break;
+    case "folder":
+      template = textInputGroupTemplate
+        .replace("@button", "Browse")
+        .replace("@action", "vscode.postMessage('selectFolder')")
+        .replace("@disabled", "");
       break;
   }
   const html = template
@@ -168,7 +194,8 @@ envMap.forEach(envMap => {
       new RegExp("@action", "g"),
       `inputGroupAction('${envMap.correspondingSetting}')`
     )
-    .replace(new RegExp("@disabled", "g"), disabledStatus);
+    .replace(new RegExp("@disabled", "g"), disabledStatus)
+    .replace(new RegExp("@button", "g"), "View");
   appendHTML(envParent, html);
 });
 

@@ -49,6 +49,7 @@ While being free and open source, if you find it useful, please consider support
 8. Support pragmas with @sync keywords: host, os and env are supported.
 9. GUI for changing settings / logging in
 10. Allows you to Sync any file across your machines.
+11. Can use a folder (OneDrive, Dropbox, network share) instead of a Gist.
 ```
 
 ## It Syncs
@@ -173,6 +174,7 @@ You can customize the sync:
 3. Replace the code settings after downloading.
 4. Change the Gist description while creating new one in github.
 5. Configure GitHub Enterprise Url
+6. Use a folder instead of a Gist
 ```
 
 ```json
@@ -207,7 +209,10 @@ You can customize the sync:
     "customFiles": {},
     "hostName": null,
     "universalKeybindings": false,
-    "autoUploadDelay": 20
+    "autoUploadDelay": 20,
+    "syncMethod": "gist",
+    "folderPath": "",
+    "folderHash": null
 }
 ```
 
@@ -254,6 +259,20 @@ You may turn it off in order to make a upload and download process clean and qui
 
 Select Command **"Sync : Advanced Options > Show Summary Page On Upload / Download"** command to Turn ON / OFF the auto download.
 
+
+### File System
+
+Settings can be stored in a folder instead of a Gist, for example in OneDrive, Dropbox or on a network share. No GitHub account is needed.
+
+Select Command **"Sync : Advanced Options > Choose Gist or File System"**, or the link on the welcome page. The folder can also be changed on the settings page. After that, upload exports the settings to the folder and download imports them. Auto upload and auto download work too.
+
+- **Files:** Settings are stored as plain files in `vscode/User` and `vscode/CustomFiles` inside of the folder. Other files in the folder are left alone.
+- **Upload** replaces the settings in the folder. Files that you have deleted locally are also deleted there. You are asked first if the folder contains settings that you have not downloaded, unless Force Upload is turned on.
+- **Download** is skipped if nothing has changed in the folder since the last upload or download, unless Force Download is turned on.
+- **Network shares on Windows:** To use a path like `\\server\share`, the name of the server has to be in the setting `security.allowedUNCHosts` of Code. It is not needed for a mapped drive.
+- Settings are not encrypted, and there is no history except the one of your cloud storage.
+
+"Share Settings with Public GIST" still creates a Gist.
 
 ### Custom Sync
 

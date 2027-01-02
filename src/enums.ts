@@ -4,6 +4,11 @@ export enum OsType {
   Mac = "darwin"
 }
 
+export enum SyncMethod {
+  Gist = "gist",
+  FileSystem = "filesystem"
+}
+
 export enum SettingType {
   Settings = 1,
   Launch,

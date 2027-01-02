@@ -1,5 +1,6 @@
 "use strict";
 import * as vscode from "vscode";
+import { SyncMethod } from "./enums";
 import { Environment } from "./environmentPath";
 import localize from "./localize";
 import { CustomConfig } from "./models/customConfig.model";
@@ -7,6 +8,7 @@ import { ExtensionConfig } from "./models/extensionConfig.model";
 import { LocalConfig } from "./models/localConfig.model";
 import { AutoUploadService } from "./service/autoUpload.service";
 import { File, FileService } from "./service/file.service";
+import { FileSystemService } from "./service/fileSystem.service";
 import { ExtensionInformation } from "./service/plugin.service";
 import { WebviewService } from "./service/webview.service";
 import { state } from "./state";
@@ -426,6 +428,56 @@ export default class Commons {
   }
 
   /**
+   * Asks where to store the settings.
+   */
+  public async SelectSyncMethod(): Promise<void> {
+    const gist = localize("cmd.otherOptions.syncMethod.gist");
+    const fileSystem = localize("cmd.otherOptions.syncMethod.fileSystem");
+    const selected = await vscode.window.showQuickPick([gist, fileSystem]);
+    if (selected === fileSystem) {
+      await this.SelectFolder();
+    } else if (selected === gist) {
+      await this.UpdateCustomSettings({ syncMethod: SyncMethod.Gist });
+      vscode.window.showInformationMessage(
+        localize("cmd.otherOptions.syncMethod.gistDone")
+      );
+    }
+  }
+
+  /**
+   * Asks for a folder and stores the settings there from now on.
+   * @returns false if it was cancelled or the folder can not be used
+   */
+  public async SelectFolder(): Promise<boolean> {
+    const { folderPath } = await this.GetCustomSettings();
+    const selected = await vscode.window.showOpenDialog({
+      canSelectFiles: false,
+      canSelectFolders: true,
+      defaultUri: folderPath ? vscode.Uri.file(folderPath) : undefined,
+      openLabel: localize("common.action.selectFolder")
+    });
+    if (!selected) {
+      return false;
+    }
+
+    const folder = selected[0].fsPath;
+    try {
+      await FileSystemService.CheckFolder(folder);
+    } catch (err) {
+      Commons.LogException(err, `Sync: ${err.message}`, true);
+      return false;
+    }
+    await this.UpdateCustomSettings({
+      syncMethod: SyncMethod.FileSystem,
+      folderPath: folder
+    });
+    vscode.window.showInformationMessage(
+      localize("cmd.otherOptions.syncMethod.fileSystemDone", folder)
+    );
+    return true;
+  }
+
+  /**
    * AskGistDescription
    */
   public async AskGistDescription(): Promise<string> {
@@ -456,22 +508,32 @@ export default class Commons {
     );
     outputChannel.appendLine(`Version: ${Environment.getVersion()}`);
     outputChannel.appendLine(`--------------------`);
-    outputChannel.appendLine(
-      `GitHub Token: ${
-        syncSettings.customConfig.token
-          ? syncSettings.customConfig.token.slice(0, 4) + "**********"
-          : "Anonymous"
-      }`
-    );
-    outputChannel.appendLine(`GitHub Gist: ${syncSettings.extConfig.gist}`);
-    outputChannel.appendLine(
-      `GitHub Gist Type: ${syncSettings.publicGist ? "Public" : "Secret"}`
-    );
-    outputChannel.appendLine(``);
-    if (!syncSettings.customConfig.token) {
+    if (
+      syncSettings.customConfig.syncMethod === SyncMethod.FileSystem &&
+      !syncSettings.publicGist
+    ) {
       outputChannel.appendLine(
-        `Anonymous Gist cannot be edited, the extension will always create a new one during upload.`
+        `Folder: ${syncSettings.customConfig.folderPath}`
       );
+      outputChannel.appendLine(``);
+    } else {
+      outputChannel.appendLine(
+        `GitHub Token: ${
+          syncSettings.customConfig.token
+            ? syncSettings.customConfig.token.slice(0, 4) + "**********"
+            : "Anonymous"
+        }`
+      );
+      outputChannel.appendLine(`GitHub Gist: ${syncSettings.extConfig.gist}`);
+      outputChannel.appendLine(
+        `GitHub Gist Type: ${syncSettings.publicGist ? "Public" : "Secret"}`
+      );
+      outputChannel.appendLine(``);
+      if (!syncSettings.customConfig.token) {
+        outputChannel.appendLine(
+          `Anonymous Gist cannot be edited, the extension will always create a new one during upload.`
+        );
+      }
     }
     outputChannel.appendLine(
       `Restarting Visual Studio Code may be required to apply color and file icon theme.`
@@ -527,5 +589,11 @@ export default class Commons {
     outputChannel.appendLine(`--------------------`);
     outputChannel.append(`Done.`);
     outputChannel.show(true);
+  }
+
+  private async UpdateCustomSettings(changes: Partial<CustomConfig>) {
+    const config = Object.assign(await this.GetCustomSettings(), changes);
+    await this.SetCustomSettings(config);
+    this.webviewService.UpdateSettingsPage(config, this.GetSettings());
   }
 }
