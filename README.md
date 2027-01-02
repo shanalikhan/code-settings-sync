@@ -193,6 +193,7 @@ You can customize the sync:
         "workspaceStorage"
     ],
     "ignoreExtensions": [],
+    "syncDisabledExtensions": true,
     "gistDescription": "Visual Studio Code Settings Sync Gist",
     "version": 340,
     "token": "YOUR_GITHUB_TOKEN",
@@ -254,6 +255,12 @@ You may turn it off in order to make a upload and download process clean and qui
 
 Select Command **"Sync : Advanced Options > Show Summary Page On Upload / Download"** command to Turn ON / OFF the auto download.
 
+
+### Disabled Extensions
+
+Disabled extensions are uploaded as well, and extensions are enabled and disabled after downloading like on the machine the settings were uploaded from. Set `syncDisabledExtensions` to `false` to install the same extensions everywhere, but choose on every machine which ones are enabled.
+
+This requires VS Code 1.101 or later and does not work together with VS Code profiles or in remote windows. Extensions that are only disabled in a workspace are uploaded as enabled. VS Code does not allow to disable an extension on its own if it is part of an enabled extension pack. After downloading you will be asked to disable such extensions by hand.
 
 ### Custom Sync
 

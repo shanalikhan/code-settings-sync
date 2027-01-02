@@ -1,5 +1,10 @@
 "use strict";
 import * as vscode from "vscode";
+import {
+  ExtensionStateService,
+  IExtensionManifest,
+  IStateChange
+} from "./extensionState.service";
 
 export class ExtensionInformation {
   public static fromJSON(text: string) {
@@ -20,6 +25,7 @@ export class ExtensionInformation {
       item.name = obj.name;
       item.publisher = obj.publisher;
       item.version = obj.version;
+      item.disabled = obj.disabled;
       return item;
     } catch (err) {
       throw new Error(err);
@@ -46,6 +52,7 @@ export class ExtensionInformation {
         item.name = obj.name;
         item.publisher = obj.publisher;
         item.version = obj.version;
+        item.disabled = obj.disabled;
 
         if (item.name !== "code-settings-sync") {
           extList.push(item);
@@ -62,6 +69,8 @@ export class ExtensionInformation {
   public name: string;
   public version: string;
   public publisher: string;
+  /** Not set if unknown, e.g. uploaded by an older version of Settings Sync. */
+  public disabled?: boolean;
 }
 
 export class ExtensionMetadata {
@@ -76,12 +85,12 @@ export class ExtensionMetadata {
 }
 
 export class PluginService {
-  public static GetMissingExtensions(
+  public static async GetMissingExtensions(
     remoteExt: string,
     ignoredExtensions: string[]
-  ) {
+  ): Promise<ExtensionInformation[]> {
     const remoteList = ExtensionInformation.fromJSONList(remoteExt);
-    const localList = this.CreateExtensionList();
+    const localList = await this.CreateExtensionList(false);
 
     return remoteList.filter(
       ext =>
@@ -90,11 +99,18 @@ export class PluginService {
     );
   }
 
-  public static GetDeletedExtensions(
+  public static async GetDeletedExtensions(
     remoteExtensions: ExtensionInformation[],
     ignoredExtensions: string[]
-  ) {
-    const localExtensions = this.CreateExtensionList();
+  ): Promise<ExtensionInformation[]> {
+    const localExtensions = await this.CreateExtensionList(false);
+
+    // Older versions of Settings Sync did not upload disabled extensions, so
+    // one that is missing in their list was not necessarily uninstalled.
+    const listsDisabled = remoteExtensions.some(
+      ext => ext.disabled !== undefined
+    );
+    const running = vscode.extensions.all.map(ext => ext.id.toLowerCase());
 
     // for (var i = 0; i < remoteList.length; i++) {
 
@@ -118,34 +134,69 @@ export class PluginService {
       ext =>
         ext.name !== "code-settings-sync" &&
         !remoteExtensions.map(e => e.name).includes(ext.name) &&
-        !ignoredExtensions.includes(ext.name)
+        !ignoredExtensions.includes(ext.name) &&
+        (listsDisabled || running.includes(ExtensionStateService.GetId(ext)))
     );
   }
 
-  public static CreateExtensionList() {
-    return vscode.extensions.all
-      .filter(ext => !ext.packageJSON.isBuiltin)
-      .map(ext => {
-        const meta = ext.packageJSON.__metadata || {
-          id: ext.packageJSON.uuid,
-          publisherId: ext.id,
-          publisherDisplayName: ext.packageJSON.publisher
-        };
-        const data = new ExtensionMetadata(
-          meta.galleryApiUrl,
-          meta.id,
-          meta.downloadUrl,
-          meta.publisherId,
-          meta.publisherDisplayName,
-          meta.date
-        );
-        const info = new ExtensionInformation();
-        info.metadata = data;
-        info.name = ext.packageJSON.name;
-        info.publisher = ext.packageJSON.publisher;
-        info.version = ext.packageJSON.version;
-        return info;
+  /**
+   * All installed extensions, including the disabled ones.
+   */
+  public static async CreateExtensionList(
+    includeState: boolean
+  ): Promise<ExtensionInformation[]> {
+    const manifests = await ExtensionStateService.GetInstalledManifests();
+    const disabledIds = includeState
+      ? await ExtensionStateService.GetDisabledIds()
+      : null;
+
+    return Array.from(manifests.entries()).map(([id, manifest]) => {
+      const info = PluginService.FromManifest(manifest);
+      if (disabledIds) {
+        info.disabled = disabledIds.has(id);
+      }
+      return info;
+    });
+  }
+
+  /**
+   * Enables and disables the installed extensions like in the given list.
+   * `failed` has the changes that need to be made by hand.
+   */
+  public static async SyncDisabledState(
+    extensionsJson: string,
+    ignoredExtensions: string[]
+  ): Promise<{ changed: IStateChange; failed: string[] }> {
+    const change: IStateChange = { enable: [], disable: [] };
+    const disabledIds = await ExtensionStateService.GetDisabledIds();
+    if (!disabledIds) {
+      return { changed: change, failed: [] };
+    }
+
+    const manifests = await ExtensionStateService.GetInstalledManifests();
+    ExtensionInformation.fromJSONList(extensionsJson)
+      .filter(ext => !ignoredExtensions.includes(ext.name))
+      .forEach(ext => {
+        const id = ExtensionStateService.GetId(ext);
+        if (!manifests.has(id)) {
+          return;
+        }
+        if (ext.disabled === true && !disabledIds.has(id)) {
+          change.disable.push(id);
+        } else if (ext.disabled === false && disabledIds.has(id)) {
+          change.enable.push(id);
+        }
       });
+
+    const changed = await ExtensionStateService.Apply(
+      change,
+      disabledIds,
+      manifests
+    );
+    return {
+      changed,
+      failed: change.disable.filter(id => !changed.disable.includes(id))
+    };
   }
 
   public static async DeleteExtension(
@@ -167,7 +218,7 @@ export class PluginService {
     ignoredExtensions: string[]
   ): Promise<ExtensionInformation[]> {
     const remoteExtensions = ExtensionInformation.fromJSONList(extensionsJson);
-    const toDelete = PluginService.GetDeletedExtensions(
+    const toDelete = await PluginService.GetDeletedExtensions(
       remoteExtensions,
       ignoredExtensions
     );
@@ -192,7 +243,7 @@ export class PluginService {
     notificationCallBack: (...data: any[]) => void
   ): Promise<ExtensionInformation[]> {
     let addedExtensions: ExtensionInformation[] = [];
-    const missingExtensions = PluginService.GetMissingExtensions(
+    const missingExtensions = await PluginService.GetMissingExtensions(
       extensions,
       ignoredExtensions
     );
@@ -239,5 +290,28 @@ export class PluginService {
       }
     }
     return addedExtensions;
+  }
+
+  private static FromManifest(
+    manifest: IExtensionManifest
+  ): ExtensionInformation {
+    const meta = manifest.__metadata || {
+      id: manifest.uuid,
+      publisherId: `${manifest.publisher}.${manifest.name}`,
+      publisherDisplayName: manifest.publisher
+    };
+    const info = new ExtensionInformation();
+    info.metadata = new ExtensionMetadata(
+      meta.galleryApiUrl,
+      meta.id,
+      meta.downloadUrl,
+      meta.publisherId,
+      meta.publisherDisplayName,
+      meta.date
+    );
+    info.name = manifest.name;
+    info.publisher = manifest.publisher;
+    info.version = manifest.version;
+    return info;
   }
 }

@@ -77,6 +77,12 @@ export class WebviewService {
       correspondingSetting: "askGistDescription"
     },
     {
+      name: localize("ext.globalConfig.syncDisabledExtensions.name"),
+      placeholder: "",
+      type: UISettingType.Checkbox,
+      correspondingSetting: "syncDisabledExtensions"
+    },
+    {
       name: localize("ext.globalConfig.downloadPublicGist.name"),
       placeholder: "",
       type: UISettingType.Checkbox,

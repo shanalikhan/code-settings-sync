@@ -10,6 +10,7 @@ import { CustomConfig } from "./models/customConfig.model";
 import { ExtensionConfig } from "./models/extensionConfig.model";
 import { LocalConfig } from "./models/localConfig.model";
 import PragmaUtil from "./pragmaUtil";
+import { IStateChange } from "./service/extensionState.service";
 import { File, FileService } from "./service/file.service";
 import { GitHubService } from "./service/github.service";
 import { ExtensionInformation, PluginService } from "./service/plugin.service";
@@ -130,7 +131,9 @@ export class Sync {
       // var remoteList = ExtensionInformation.fromJSONList(file.content);
       // var deletedList = PluginService.GetDeletedExtensions(uploadedExtensions);
       if (syncSetting.syncExtensions) {
-        uploadedExtensions = PluginService.CreateExtensionList();
+        uploadedExtensions = await PluginService.CreateExtensionList(
+          customSettings.syncDisabledExtensions
+        );
         if (
           customSettings.ignoreExtensions &&
           customSettings.ignoreExtensions.length > 0
@@ -467,6 +470,8 @@ export class Sync {
 
       let addedExtensions: ExtensionInformation[] = [];
       let deletedExtensions: ExtensionInformation[] = [];
+      let changedState: IStateChange = { enable: [], disable: [] };
+      let disableManually: string[] = [];
       const ignoredExtensions: string[] =
         customSettings.ignoreExtensions || new Array<string>();
       const updatedFiles: File[] = [];
@@ -620,6 +625,15 @@ export class Sync {
                     }
                   }
                 );
+
+                if (customSettings.syncDisabledExtensions) {
+                  const result = await PluginService.SyncDisabledState(
+                    content,
+                    ignoredExtensions
+                  );
+                  changedState = result.changed;
+                  disableManually = result.failed;
+                }
               } catch (err) {
                 throw new Error(err);
               }
@@ -703,9 +717,33 @@ export class Sync {
             deletedExtensions,
             addedExtensions,
             null,
-            localSettings
+            localSettings,
+            changedState
           );
-          if (deletedExtensions.length > 0 || addedExtensions.length > 0) {
+          if (disableManually.length > 0) {
+            vscode.window
+              .showWarningMessage(
+                localize(
+                  "cmd.downloadSettings.warning.disableManually",
+                  disableManually.join(", ")
+                ),
+                localize("cmd.downloadSettings.action.showExtensions")
+              )
+              .then(action => {
+                if (action) {
+                  vscode.commands.executeCommand(
+                    "workbench.extensions.action.showExtensionsWithIds",
+                    disableManually
+                  );
+                }
+              });
+          }
+          if (
+            deletedExtensions.length > 0 ||
+            addedExtensions.length > 0 ||
+            changedState.enable.length > 0 ||
+            changedState.disable.length > 0
+          ) {
             const message = await vscode.window.showInformationMessage(
               localize("common.prompt.restartCode"),
               "Yes"
