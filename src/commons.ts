@@ -6,8 +6,9 @@ import { CustomConfig } from "./models/customConfig.model";
 import { ExtensionConfig } from "./models/extensionConfig.model";
 import { LocalConfig } from "./models/localConfig.model";
 import { AutoUploadService } from "./service/autoUpload.service";
-import { File, FileService } from "./service/file.service";
+import { FileService } from "./service/file.service";
 import { ExtensionInformation } from "./service/plugin.service";
+import { IFileChange } from "./service/review.service";
 import { WebviewService } from "./service/webview.service";
 import { state } from "./state";
 
@@ -438,7 +439,7 @@ export default class Commons {
 
   public ShowSummaryOutput(
     upload: boolean,
-    files: File[],
+    changes: IFileChange[],
     removedExtensions: ExtensionInformation[],
     addedExtensions: ExtensionInformation[],
     ignoredExtensions: ExtensionInformation[],
@@ -479,11 +480,22 @@ export default class Commons {
     outputChannel.appendLine(`--------------------`);
 
     outputChannel.appendLine(`Files ${upload ? "Upload" : "Download"}ed:`);
-    files
-      .filter(item => item.fileName.indexOf(".") > 0)
-      .forEach(item => {
-        outputChannel.appendLine(`  ${item.fileName} > ${item.gistName}`);
+    const savedFiles = changes.filter(({ after }) => after !== null);
+    if (savedFiles.length === 0) {
+      outputChannel.appendLine(`  No files changed.`);
+    }
+    savedFiles.forEach(({ file }) => {
+      outputChannel.appendLine(`  ${file.fileName} > ${file.gistName}`);
+    });
+
+    const deletedFiles = changes.filter(({ after }) => after === null);
+    if (deletedFiles.length > 0) {
+      outputChannel.appendLine(``);
+      outputChannel.appendLine(`Files Deleted From Gist:`);
+      deletedFiles.forEach(({ file }) => {
+        outputChannel.appendLine(`  ${file.gistName}`);
       });
+    }
 
     outputChannel.appendLine(``);
     outputChannel.appendLine(`Extensions Ignored:`);
@@ -499,7 +511,7 @@ export default class Commons {
     outputChannel.appendLine(``);
     outputChannel.appendLine(`Extensions Removed:`);
 
-    if (!syncSettings.extConfig.removeExtensions) {
+    if (!upload && !syncSettings.extConfig.removeExtensions) {
       outputChannel.appendLine(`  Feature Disabled.`);
     } else {
       if (!removedExtensions || removedExtensions.length === 0) {
@@ -513,10 +525,14 @@ export default class Commons {
 
     if (addedExtensions) {
       outputChannel.appendLine(``);
-      outputChannel.appendLine(`Extensions Added:`);
+      outputChannel.appendLine(
+        `Extensions Added${upload ? " / Updated" : ""}:`
+      );
 
       if (addedExtensions.length === 0) {
-        outputChannel.appendLine(`  No extensions installed.`);
+        outputChannel.appendLine(
+          `  No extensions ${upload ? "added or updated" : "installed"}.`
+        );
       }
 
       addedExtensions.forEach(extn => {

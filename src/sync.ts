@@ -13,6 +13,7 @@ import PragmaUtil from "./pragmaUtil";
 import { File, FileService } from "./service/file.service";
 import { GitHubService } from "./service/github.service";
 import { ExtensionInformation, PluginService } from "./service/plugin.service";
+import { IFileChange, ReviewService } from "./service/review.service";
 import { state } from "./state";
 
 export class Sync {
@@ -42,7 +43,7 @@ export class Sync {
       if (gistAvailable) {
         if (startUpSetting.autoDownload) {
           vscode.commands
-            .executeCommand("extension.downloadSettings")
+            .executeCommand("extension.downloadSettings", "autoDownload")
             .then(async () => {
               if (
                 startUpSetting.autoUpload &&
@@ -222,9 +223,9 @@ export class Sync {
       extProp.lastUpload = dateNow;
       const fileName: string = state.environment.FILE_CLOUDSETTINGS_NAME;
       const fileContent: string = JSON.stringify(extProp);
-      const file: File = new File(fileName, fileContent, "", fileName);
-      allSettingFiles.push(file);
+      const cloudSettingsFile = new File(fileName, fileContent, "", fileName);
 
+      let changes: IFileChange[] = [];
       let completed: boolean = false;
 
       let newGIST: boolean = false;
@@ -252,7 +253,7 @@ export class Sync {
           }
         }
 
-        let gistObj = await github.ReadGist(syncSetting.gist);
+        const gistObj = await github.ReadGist(syncSetting.gist);
 
         if (!gistObj) {
           return;
@@ -284,23 +285,13 @@ export class Sync {
           localConfig.publicGist = true;
         }
 
-        if (
-          !allSettingFiles.some(fileToUpload => {
-            if (fileToUpload.gistName === "cloudSettings") {
-              return false;
-            }
-            if (!gistObj.data.files[fileToUpload.gistName]) {
-              return true;
-            }
-            if (
-              gistObj.data.files[fileToUpload.gistName].content !==
-              fileToUpload.content
-            ) {
-              console.info(`Sync: file ${fileToUpload.gistName} has changed`);
-              return true;
-            }
-          })
-        ) {
+        changes = ReviewService.GetUploadChanges(
+          allSettingFiles,
+          gistObj.data.files,
+          fileName
+        );
+
+        if (changes.length === 0) {
           // Gist files are the same as the local files.
           if (!localConfig.extConfig.forceUpload) {
             vscode.window.setStatusBarMessage(
@@ -352,6 +343,20 @@ export class Sync {
           }
           // !gistNewer: Last local download is later or the same as last Gist upload,
           // so OK to upload - fall through to upload code below.
+
+          // There is nothing to compare with in a new gist, and nobody to ask
+          // during an auto upload.
+          if (
+            syncSetting.reviewChanges &&
+            !newGIST &&
+            optArgument !== "forceUpdate" &&
+            !(await ReviewService.ConfirmUpload(changes, github, gistObj.data))
+          ) {
+            if (syncSetting.autoUpload) {
+              await state.commons.HandleStartWatching();
+            }
+            return;
+          }
         }
 
         vscode.window.setStatusBarMessage(
@@ -359,8 +364,10 @@ export class Sync {
           3000
         );
 
-        gistObj = github.UpdateGIST(gistObj, allSettingFiles);
-        completed = await github.SaveGIST(gistObj.data);
+        completed = await github.SaveGIST(syncSetting.gist, [
+          ...changes,
+          { file: cloudSettingsFile, before: null, after: fileContent }
+        ]);
         if (!completed) {
           vscode.window.showErrorMessage(
             localize("cmd.updateSettings.error.gistNotSave")
@@ -394,11 +401,19 @@ export class Sync {
           }
 
           if (!syncSetting.quietSync) {
+            const extensionChange = changes.find(
+              ({ file }) =>
+                file.gistName === state.environment.FILE_EXTENSION_NAME
+            );
+            const { added, removed } = extensionChange
+              ? PluginService.CompareLists(extensionChange)
+              : { added: [], removed: [] };
             state.commons.ShowSummaryOutput(
               true,
-              allSettingFiles,
-              null,
-              uploadedExtensions,
+              // The files a new gist is created with are only placeholders.
+              newGIST ? changes.filter(({ after }) => after) : changes,
+              removed,
+              added,
               ignoredExtensions,
               localConfig
             );
@@ -422,7 +437,7 @@ export class Sync {
   /**
    * Download setting from github gist
    */
-  public async download(): Promise<void> {
+  public async download(optArgument?: string): Promise<void> {
     const localSettings: LocalConfig = await state.commons.InitalizeSettings();
 
     if (
@@ -569,124 +584,133 @@ export class Sync {
         }
       });
 
+      const changes: IFileChange[] = [];
       for (const file of updatedFiles) {
-        let writeFile: boolean = false;
-        let content: string = file.content;
+        if (file.gistName === state.environment.FILE_EXTENSION_NAME) {
+          const preview =
+            syncSetting.syncExtensions &&
+            PluginService.PreviewDownload(
+              file.content,
+              ignoredExtensions,
+              syncSetting.removeExtensions
+            );
+          if (preview) {
+            changes.push({ file, ...preview });
+          }
+          continue;
+        }
 
-        if (content !== "") {
-          if (file.gistName === state.environment.FILE_EXTENSION_NAME) {
-            if (syncSetting.syncExtensions) {
-              if (syncSetting.removeExtensions) {
-                try {
-                  deletedExtensions = await PluginService.DeleteExtensions(
-                    content,
-                    ignoredExtensions
-                  );
-                } catch (err) {
-                  vscode.window.showErrorMessage(
-                    localize("cmd.downloadSettings.error.removeExtFail")
-                  );
-                  throw new Error(err);
-                }
-              }
+        if (file.gistName === state.environment.FILE_KEYBINDING_MAC) {
+          file.fileName = state.environment.FILE_KEYBINDING_DEFAULT;
+        }
+        if (file.filePath === null) {
+          file.filePath = FileService.GetUserFilePath(
+            state.environment.USER_FOLDER,
+            file.fileName
+          );
+        }
 
-              try {
-                if (!syncSetting.quietSync) {
-                  Commons.outputChannel = vscode.window.createOutputChannel(
-                    "Code Settings Sync"
-                  );
-                  Commons.outputChannel.clear();
-                  Commons.outputChannel.appendLine(
-                    `Realtime Extension Download Summary`
-                  );
-                  Commons.outputChannel.appendLine(`--------------------`);
-                  Commons.outputChannel.show();
-                }
+        const localContent = (await FileService.FileExists(file.filePath))
+          ? await FileService.ReadFile(file.filePath)
+          : null;
+        if (
+          localContent !== null &&
+          (file.gistName === state.environment.FILE_SETTING_NAME ||
+            file.gistName === state.environment.FILE_KEYBINDING_MAC ||
+            file.gistName === state.environment.FILE_KEYBINDING_DEFAULT)
+        ) {
+          file.content = PragmaUtil.processBeforeWrite(
+            localContent,
+            file.content,
+            state.environment.OsType,
+            localSettings.customConfig.hostName
+          );
+        }
+        if (file.content !== localContent) {
+          changes.push({ file, before: localContent, after: file.content });
+        }
+      }
 
-                addedExtensions = await PluginService.InstallExtensions(
-                  content,
-                  ignoredExtensions,
-                  (message: string, dispose: boolean) => {
-                    if (!syncSetting.quietSync) {
-                      Commons.outputChannel.appendLine(message);
-                    } else {
-                      console.log(message);
-                      if (dispose) {
-                        vscode.window.setStatusBarMessage(
-                          "Sync : " + message,
-                          3000
-                        );
-                      }
-                    }
-                  }
-                );
-              } catch (err) {
-                throw new Error(err);
-              }
-            }
-          } else {
-            writeFile = true;
-            if (
-              file.gistName === state.environment.FILE_KEYBINDING_DEFAULT ||
-              file.gistName === state.environment.FILE_KEYBINDING_MAC
-            ) {
-              let test: string = "";
-              state.environment.OsType === OsType.Mac &&
-              !customSettings.universalKeybindings
-                ? (test = state.environment.FILE_KEYBINDING_MAC)
-                : (test = state.environment.FILE_KEYBINDING_DEFAULT);
-              if (file.gistName !== test) {
-                writeFile = false;
-              }
-            }
-            if (writeFile) {
-              if (file.gistName === state.environment.FILE_KEYBINDING_MAC) {
-                file.fileName = state.environment.FILE_KEYBINDING_DEFAULT;
-              }
-              let filePath: string = "";
-              if (file.filePath !== null) {
-                filePath = await FileService.CreateCustomDirTree(file.filePath);
-              } else {
-                filePath = await FileService.CreateDirTree(
-                  state.environment.USER_FOLDER,
-                  file.fileName
-                );
-              }
+      if (
+        syncSetting.reviewChanges &&
+        changes.length > 0 &&
+        optArgument !== "autoDownload" &&
+        !(await ReviewService.Confirm(
+          changes,
+          localize("cmd.downloadSettings.action.confirm", `${changes.length}`)
+        ))
+      ) {
+        vscode.window.setStatusBarMessage(
+          localize("cmd.downloadSettings.info.downloadCanceled"),
+          3000
+        );
+        if (syncSetting.autoUpload) {
+          await state.commons.HandleStartWatching();
+        }
+        return;
+      }
 
-              if (
-                file.gistName === state.environment.FILE_SETTING_NAME ||
-                file.gistName === state.environment.FILE_KEYBINDING_MAC ||
-                file.gistName === state.environment.FILE_KEYBINDING_DEFAULT
-              ) {
-                const fileExists = await FileService.FileExists(filePath);
-
-                if (fileExists) {
-                  const localContent = await FileService.ReadFile(filePath);
-                  content = PragmaUtil.processBeforeWrite(
-                    localContent,
-                    content,
-                    state.environment.OsType,
-                    localSettings.customConfig.hostName
-                  );
-                }
-              }
-
-              actionList.push(
-                FileService.WriteFile(filePath, content)
-                  .then(() => {
-                    // TODO : add Name attribute in File and show information message here with name , when required.
-                  })
-                  .catch(err => {
-                    Commons.LogException(
-                      err,
-                      state.commons.ERROR_MESSAGE,
-                      true
-                    );
-                    return;
-                  })
+      for (const { file } of changes) {
+        if (file.gistName === state.environment.FILE_EXTENSION_NAME) {
+          if (syncSetting.removeExtensions) {
+            try {
+              deletedExtensions = await PluginService.DeleteExtensions(
+                file.content,
+                ignoredExtensions
               );
+            } catch (err) {
+              vscode.window.showErrorMessage(
+                localize("cmd.downloadSettings.error.removeExtFail")
+              );
+              throw new Error(err);
             }
           }
+
+          try {
+            if (!syncSetting.quietSync) {
+              Commons.outputChannel = vscode.window.createOutputChannel(
+                "Code Settings Sync"
+              );
+              Commons.outputChannel.clear();
+              Commons.outputChannel.appendLine(
+                `Realtime Extension Download Summary`
+              );
+              Commons.outputChannel.appendLine(`--------------------`);
+              Commons.outputChannel.show();
+            }
+
+            addedExtensions = await PluginService.InstallExtensions(
+              file.content,
+              ignoredExtensions,
+              (message: string, dispose: boolean) => {
+                if (!syncSetting.quietSync) {
+                  Commons.outputChannel.appendLine(message);
+                } else {
+                  console.log(message);
+                  if (dispose) {
+                    vscode.window.setStatusBarMessage(
+                      "Sync : " + message,
+                      3000
+                    );
+                  }
+                }
+              }
+            );
+          } catch (err) {
+            throw new Error(err);
+          }
+        } else {
+          await FileService.CreateCustomDirTree(file.filePath);
+          actionList.push(
+            FileService.WriteFile(file.filePath, file.content)
+              .then(() => {
+                // TODO : add Name attribute in File and show information message here with name , when required.
+              })
+              .catch(err => {
+                Commons.LogException(err, state.commons.ERROR_MESSAGE, true);
+                return;
+              })
+          );
         }
       }
 
@@ -699,7 +723,7 @@ export class Sync {
         if (!syncSetting.quietSync) {
           state.commons.ShowSummaryOutput(
             false,
-            updatedFiles,
+            changes,
             deletedExtensions,
             addedExtensions,
             null,

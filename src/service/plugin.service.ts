@@ -148,6 +148,68 @@ export class PluginService {
       });
   }
 
+  /**
+   * extensions.json before and after a download, or null if no extension has to
+   * be installed or removed.
+   */
+  public static PreviewDownload(
+    remoteExt: string,
+    ignoredExtensions: string[],
+    removeExtensions: boolean
+  ): { before: string; after: string } | null {
+    const missing = this.GetMissingExtensions(remoteExt, ignoredExtensions);
+    const deleted = removeExtensions
+      ? this.GetDeletedExtensions(
+          ExtensionInformation.fromJSONList(remoteExt),
+          ignoredExtensions
+        ).map(ext => ext.name)
+      : [];
+    if (missing.length === 0 && deleted.length === 0) {
+      return null;
+    }
+
+    const stringify = (list: ExtensionInformation[]) =>
+      JSON.stringify(
+        list.sort((a, b) => a.name.localeCompare(b.name)),
+        undefined,
+        2
+      );
+    const localList = this.CreateExtensionList();
+    return {
+      before: stringify(localList),
+      after: stringify(
+        localList.filter(ext => !deleted.includes(ext.name)).concat(missing)
+      )
+    };
+  }
+
+  /**
+   * The extensions that were added (or updated) and removed in extensions.json.
+   */
+  public static CompareLists(change: {
+    before: string | null;
+    after: string | null;
+  }): { added: ExtensionInformation[]; removed: ExtensionInformation[] } {
+    const parse = (json: string | null) => {
+      try {
+        return ExtensionInformation.fromJSONList(json);
+      } catch (err) {
+        return []; // No file, or the placeholder of a new gist.
+      }
+    };
+    const before = parse(change.before);
+    const after = parse(change.after);
+    return {
+      added: after.filter(
+        ext =>
+          !before.some(
+            old => old.name === ext.name && old.version === ext.version
+          )
+      ),
+      removed: before.filter(old => !after.some(ext => ext.name === old.name))
+    };
+  }
+
   public static async DeleteExtension(
     extension: ExtensionInformation
   ): Promise<boolean> {

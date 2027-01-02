@@ -129,36 +129,9 @@ export class FileService {
     );
   }
 
-  public static async CreateDirTree(
-    userFolder: string,
-    fileName: string
-  ): Promise<string> {
-    let fullPath: string = userFolder;
-    let result: string;
-
-    let paths: string[] = null;
-    if (fileName.indexOf("|") > -1) {
-      paths = fileName.split("|");
-    } else if (fileName.indexOf("//") > -1) {
-      paths = fileName.split("//");
-    } else if (fileName.indexOf("\\") > -1) {
-      paths = fileName.split("\\");
-    }
-
-    if (paths != null) {
-      for (let i = 0; i < paths.length - 1; i++) {
-        const element = paths[i];
-        fullPath += element + path.sep;
-        await FileService.CreateDirectory(fullPath);
-      }
-
-      result = fullPath + paths[paths.length - 1];
-      return result;
-    } else {
-      result = fullPath + fileName;
-
-      return result;
-    }
+  public static GetUserFilePath(userFolder: string, fileName: string): string {
+    const separator = ["|", "//", "\\"].find(item => fileName.includes(item));
+    return userFolder + fileName.split(separator).join(path.sep);
   }
 
   public static async DeleteFile(filePath: string): Promise<boolean> {
@@ -180,18 +153,6 @@ export class FileService {
       return true;
     } catch (err) {
       return false;
-    }
-  }
-
-  public static async CreateDirectory(name: string): Promise<boolean> {
-    try {
-      await fs.mkdir(name);
-      return true;
-    } catch (err) {
-      if (err.code === "EEXIST") {
-        return false;
-      }
-      throw err;
     }
   }
 

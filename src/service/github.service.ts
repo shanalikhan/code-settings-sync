@@ -1,12 +1,12 @@
 "use strict";
 
-import * as GitHubApi from "@octokit/rest";
+import { Octokit as GitHubApi } from "@octokit/rest";
 import * as HttpsProxyAgent from "https-proxy-agent";
 import * as vscode from "vscode";
 import Commons from "../commons";
 import { CloudSettings } from "../models/cloudSettings.model";
 import { state } from "../state";
-import { File } from "./file.service";
+import { IFileChange } from "./review.service";
 
 interface IEnv {
   [key: string]: string | undefined;
@@ -89,16 +89,6 @@ export class GitHubService {
     }
   }
 
-  public AddFile(list: File[], GIST_JSON_B: any) {
-    for (const file of list) {
-      if (file.content !== "") {
-        GIST_JSON_B.files[file.gistName] = {};
-        GIST_JSON_B.files[file.gistName].content = file.content;
-      }
-    }
-    return GIST_JSON_B;
-  }
-
   public async CreateEmptyGIST(
     publicGist: boolean,
     gistDescription: string
@@ -164,31 +154,23 @@ export class GitHubService {
     }
   }
 
-  public UpdateGIST(gistObject: any, files: File[]): any {
-    const allFiles: string[] = Object.keys(gistObject.data.files);
-    for (const fileName of allFiles) {
-      let exists = false;
-
-      for (const settingFile of files) {
-        if (settingFile.gistName === fileName) {
-          exists = true;
-        }
-      }
-
-      if (!exists && !fileName.startsWith("keybindings")) {
-        gistObject.data.files[fileName] = null;
-      }
+  /**
+   * Saves only the given changes. Files that are not sent stay as they are.
+   */
+  public async SaveGIST(
+    GIST: string,
+    changes: IFileChange[]
+  ): Promise<boolean> {
+    const files: { [gistName: string]: { content: string } | null } = {};
+    for (const { file, after } of changes) {
+      files[file.gistName] = after === null ? null : { content: after };
     }
-
-    gistObject.data = this.AddFile(files, gistObject.data);
-    return gistObject;
-  }
-
-  public async SaveGIST(gistObject: any): Promise<boolean> {
-    gistObject.gist_id = gistObject.id;
     // tslint:disable-next-line:comment-format
     //TODO : use github.gists.update when issue is fixed.
-    const promise = this.github.request("PATCH /gists/:gist_id", gistObject);
+    const promise = this.github.request("PATCH /gists/:gist_id", {
+      gist_id: GIST,
+      files
+    });
     const res = await promise.catch(err => {
       if (String(err).includes("HttpError: Not Found")) {
         return Commons.LogException(err, "Sync: Invalid Gist ID", true);
