@@ -38,6 +38,9 @@ describe("GitClient (real git)", function () {
 
   it("should report repository state", async () => {
     expect(await git.isGitRepository(work)).to.equals(true);
+    const nested = path.join(work, "nested");
+    await fs.ensureDir(nested);
+    expect(await git.isGitRepository(nested)).to.equals(false);
     expect(await git.isGitRepository(remote)).to.equals(false);
     expect(await git.isGitRepository(path.join(root, "missing"))).to.equals(
       false

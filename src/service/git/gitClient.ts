@@ -76,14 +76,14 @@ export class GitClient {
 
   public async isGitRepository(cwd: string): Promise<boolean> {
     const result = await this.tryRun(
-      ["rev-parse", "--is-inside-work-tree"],
+      ["rev-parse", "--is-inside-work-tree", "--show-prefix"],
       cwd
     );
-    return result !== null && result.stdout.trim() === "true";
+    return result !== null && result.stdout.replace(/\r/g, "") === "true\n\n";
   }
 
   public async clone(url: string, directory: string): Promise<void> {
-    await this.run(["clone", url, directory], "");
+    await this.run(["clone", "--", url, directory], "");
   }
 
   public async init(directory: string): Promise<void> {
@@ -169,11 +169,8 @@ export class GitClient {
   }
 
   public async lsFiles(directory: string): Promise<string[]> {
-    const output = await this.run(["ls-files"], directory);
-    return output
-      .split("\n")
-      .map(line => line.trim())
-      .filter(line => line !== "");
+    const output = await this.run(["ls-files", "-z"], directory);
+    return output.split("\0").filter(line => line !== "");
   }
 
   public async readRemoteFile(
@@ -197,7 +194,10 @@ export class GitClient {
     if (paths.length === 0) {
       return;
     }
-    await this.run(["add", "-A", "--", ...paths], directory);
+    await this.run(
+      ["--literal-pathspecs", "add", "-A", "--", ...paths],
+      directory
+    );
   }
 
   public async statusPorcelain(directory: string): Promise<string> {
@@ -251,7 +251,7 @@ export class GitClient {
   ): Promise<void> {
     const args: string[] = ["push"];
     if (options && options.force) {
-      args.push("--force");
+      args.push("--force-with-lease");
     }
     if (options && options.setUpstream) {
       args.push("--set-upstream");

@@ -12,6 +12,7 @@ import { SyncServiceBase } from "../syncServiceBase";
 import { File, FileService } from "../file.service";
 import { GitClient, GitError } from "./gitClient";
 import GitPathUtil from "./gitPath.util";
+import { chooseRepository } from "./gitProvider";
 import GitUrlUtil from "./gitUrl.util";
 
 /**
@@ -37,7 +38,7 @@ export class GitRepositoryService extends SyncServiceBase {
       customSettings.gitSettings = new GitConfig();
     }
 
-    const repositoryUrl = await this.ResolveRepositoryUrl(customSettings);
+    const repositoryUrl = await this.ResolveRepositoryUrl(customSettings, true);
     if (repositoryUrl === "") {
       return;
     }
@@ -53,16 +54,9 @@ export class GitRepositoryService extends SyncServiceBase {
 
       const git = new GitClient();
       const workDir = this.workingDirectory;
-      const authUrl = GitUrlUtil.withToken(
-        repositoryUrl,
-        customSettings.githubSettings.token
-      );
+      await this.EnsureWorkingCopy(git, workDir, repositoryUrl);
 
-      await this.EnsureWorkingCopy(git, workDir, authUrl);
-
-      // Best effort: an offline machine can still commit and will get
-      // a clear push error below if the remote stays unreachable.
-      await git.tryRun(["fetch", "--prune", "origin"], workDir);
+      await git.fetch(workDir);
 
       const branch = await this.ResolveBranch(git, workDir, customSettings);
 
@@ -74,6 +68,7 @@ export class GitRepositoryService extends SyncServiceBase {
       }
 
       const cloudSettingsName = this.state.environment.FILE_CLOUDSETTINGS_NAME;
+      await GitPathUtil.validateFile(workDir, cloudSettingsName);
       const cloudSettingsPath = path.join(workDir, cloudSettingsName);
 
       if (
@@ -110,9 +105,17 @@ export class GitRepositoryService extends SyncServiceBase {
         repositoryPaths
       );
 
+      const tracked = new Set(await git.lsFiles(workDir));
+      for (const file of repositoryPaths.concat(staleFiles)) {
+        await GitPathUtil.validateFile(workDir, file);
+      }
+      const deletions = staleFiles.filter(file => tracked.has(file));
+
       // Nothing changed locally and nothing is waiting to be pushed:
       // skip the round trip, like the gist "already latest" check.
       if (
+        previousFiles.length > 0 &&
+        remoteBranchExists &&
         staleFiles.length === 0 &&
         (await this.AreWorkingFilesIdentical(
           workDir,
@@ -143,11 +146,11 @@ export class GitRepositoryService extends SyncServiceBase {
         }
         await fs.writeFile(fullPath, content);
       }
-      for (const staleFile of staleFiles) {
-        await fs.remove(path.join(workDir, staleFile));
+      for (const staleFile of deletions) {
+        await fs.unlink(path.join(workDir, staleFile));
       }
 
-      await git.addPaths(workDir, repositoryPaths.concat(staleFiles));
+      await git.addPaths(workDir, repositoryPaths.concat(deletions));
 
       const status = await git.statusPorcelainTracked(workDir);
       const unpushed = await git.unpushedCommitCount(workDir, branch);
@@ -231,13 +234,8 @@ export class GitRepositoryService extends SyncServiceBase {
 
       const git = new GitClient();
       const workDir = this.workingDirectory;
-      const authUrl = GitUrlUtil.withToken(
-        repositoryUrl,
-        customSettings.githubSettings.token
-      );
-
-      await this.EnsureWorkingCopy(git, workDir, authUrl);
-      await git.tryRun(["fetch", "--prune", "origin"], workDir);
+      await this.EnsureWorkingCopy(git, workDir, repositoryUrl);
+      await git.fetch(workDir);
 
       const branch = await this.ResolveBranch(git, workDir, customSettings);
 
@@ -246,13 +244,14 @@ export class GitRepositoryService extends SyncServiceBase {
       const remoteBranchExists = await git.remoteBranchExists(workDir, branch);
       if (remoteBranchExists) {
         await git.resetHard(workDir, `origin/${branch}`);
-      } else if (!(await git.localBranchExists(workDir, branch))) {
+      } else {
         throw new GitError(
           localize("cmd.gitRepository.error.branchMissing", branch)
         );
       }
 
       const cloudSettingsName = this.state.environment.FILE_CLOUDSETTINGS_NAME;
+      await GitPathUtil.validateFile(workDir, cloudSettingsName);
       const cloudSettingsPath = path.join(workDir, cloudSettingsName);
 
       if (await FileService.FileExists(cloudSettingsPath)) {
@@ -270,6 +269,7 @@ export class GitRepositoryService extends SyncServiceBase {
             localize("cmd.downloadSettings.info.gotLatestVersion"),
             5000
           );
+          await this.MaybeResumeWatching(syncSetting.autoUpload);
           return;
         }
         customSettings.gitSettings.lastDownload = freshness.remoteLastUpload;
@@ -277,15 +277,27 @@ export class GitRepositoryService extends SyncServiceBase {
 
       const remoteFiles: Record<string, string> = {};
       const manifestFiles = await this.ReadManifestFiles(cloudSettingsPath);
-      const trackedFiles =
-        manifestFiles.length > 0 ? manifestFiles : await git.lsFiles(workDir);
-      for (const repositoryPath of trackedFiles) {
-        const fullPath = path.join(workDir, repositoryPath);
-        if (await FileService.FileExists(fullPath)) {
-          remoteFiles[
-            GitPathUtil.toGistName(repositoryPath)
-          ] = await FileService.ReadFile(fullPath);
+      const tracked = new Set(await git.lsFiles(workDir));
+      if (!manifestFiles.length) {
+        throw new GitError("This branch has no Settings Sync manifest.");
+      }
+      for (const repositoryPath of manifestFiles) {
+        await GitPathUtil.validateFile(workDir, repositoryPath);
+        if (!tracked.has(repositoryPath)) {
+          throw new GitError(
+            "The Settings Sync manifest references a missing file."
+          );
         }
+        const name = GitPathUtil.toGistName(repositoryPath);
+        if (!name.startsWith(FileService.CUSTOMIZED_SYNC_PREFIX)) {
+          await GitPathUtil.validateFile(
+            this.state.environment.USER_FOLDER,
+            repositoryPath
+          );
+        }
+        remoteFiles[name] = await FileService.ReadFile(
+          path.join(workDir, repositoryPath)
+        );
       }
 
       const updatedFiles = this.BuildUpdatedFiles(customSettings, remoteFiles);
@@ -326,28 +338,35 @@ export class GitRepositoryService extends SyncServiceBase {
    * storing it) when the settings do not carry one yet.
    */
   private async ResolveRepositoryUrl(
-    customSettings: CustomConfig
+    customSettings: CustomConfig,
+    allowCreation = false
   ): Promise<string> {
-    let repositoryUrl = (
-      (customSettings.gitSettings &&
-        customSettings.gitSettings.repositoryUrl) ||
-      ""
-    ).trim();
-    if (repositoryUrl !== "") {
-      return GitUrlUtil.expandShorthand(repositoryUrl);
+    const existing = (customSettings.gitSettings.repositoryUrl || "").trim();
+    let answer = existing;
+    if (!existing) {
+      try {
+        answer = await chooseRepository(allowCreation);
+      } catch (err) {
+        void vscode.window.showErrorMessage(err.message);
+        return "";
+      }
+      if (!answer) {
+        void vscode.window.showInformationMessage(
+          localize("cmd.gitRepository.error.noUrl")
+        );
+        return "";
+      }
     }
-    const answer = await vscode.window.showInputBox({
-      prompt: localize("cmd.gitRepository.prompt.repositoryUrl"),
-      placeHolder: "https://github.com/user/repo.git or owner/repo",
-      ignoreFocusOut: true
-    });
-    if (answer == null || answer.trim() === "") {
-      void vscode.window.showInformationMessage(
-        localize("cmd.gitRepository.error.noUrl")
+    let repositoryUrl = GitUrlUtil.expandShorthand(answer);
+    if (!GitUrlUtil.isValid(repositoryUrl)) {
+      void vscode.window.showErrorMessage(
+        localize("cmd.gitRepository.error.invalidUrl")
       );
       return "";
     }
-    repositoryUrl = GitUrlUtil.expandShorthand(answer.trim());
+    if (/^\.{1,2}[\\/]/.test(repositoryUrl))
+      repositoryUrl = path.resolve(repositoryUrl);
+    if (existing) return repositoryUrl;
     customSettings.gitSettings.repositoryUrl = repositoryUrl;
     await this.state.commons.SetCustomSettings(customSettings);
     return repositoryUrl;
@@ -463,19 +482,26 @@ export class GitRepositoryService extends SyncServiceBase {
   private async EnsureWorkingCopy(
     git: GitClient,
     workDir: string,
-    authUrl: string
+    repositoryUrl: string
   ): Promise<void> {
-    if (await git.isGitRepository(workDir)) {
-      await git.remoteSetUrl(workDir, authUrl);
-      return;
-    }
-    if (await FileService.FileExists(workDir)) {
-      // A directory is already present (pre-created or from an older
-      // version): adopt it as the working copy.
-      await git.init(workDir);
-      await git.remoteSetUrl(workDir, authUrl);
+    if (await fs.pathExists(workDir)) {
+      if (
+        !(await fs.lstat(workDir)).isDirectory() ||
+        !(await git.isGitRepository(workDir))
+      ) {
+        throw new GitError("Invalid Settings Sync working directory.");
+      }
+      const origin = await git.remoteGetUrl(workDir);
+      // Scrub credentials from caches made by earlier versions, but never
+      // transfer one repository's history into another repository.
+      if (origin.replace(/^https:\/\/[^/]+@/i, "https://") !== repositoryUrl) {
+        throw new GitError(
+          "Repository changed. Reset the Settings Sync working copy before syncing."
+        );
+      }
+      await git.remoteSetUrl(workDir, repositoryUrl);
     } else {
-      await git.clone(authUrl, workDir);
+      await git.clone(repositoryUrl, workDir);
     }
     await git.ensureCommitIdentity(workDir);
   }
@@ -494,6 +520,15 @@ export class GitRepositoryService extends SyncServiceBase {
       ""
     ).trim();
     if (configured !== "") {
+      if (
+        configured.startsWith("-") ||
+        !(await git.tryRun(
+          ["check-ref-format", "refs/heads/" + configured],
+          workDir
+        ))
+      ) {
+        throw new GitError("Invalid Settings Sync branch.");
+      }
       const localExists = await git.localBranchExists(workDir, configured);
       const remoteExists = await git.remoteBranchExists(workDir, configured);
       if (localExists || remoteExists) {
@@ -504,6 +539,15 @@ export class GitRepositoryService extends SyncServiceBase {
         await git.checkoutNew(workDir, configured);
       }
       return configured;
+    }
+    const head = await git.tryRun(
+      ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+      workDir
+    );
+    if (head) {
+      const branch = head.stdout.trim().replace(/^origin\//, "");
+      await git.checkout(workDir, branch);
+      return branch;
     }
     const current = await git.currentBranch(workDir);
     return current === "" ? "master" : current;

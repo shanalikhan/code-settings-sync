@@ -271,15 +271,16 @@ If you are looking to share your settings. Read the details [here](https://dev.t
 Instead of a GitHub gist, your settings can be synced through a plain Git repository - GitHub, GitHub Enterprise, GitLab, any other git host, or even a local path / network share.
 
 1. Open **Sync: Settings Page** and set **Sync Method** to `Git Repository` in the Global Settings column.
-2. Set **Git Repository URL** (for example `https://github.com/<user>/<repo>.git`, `git@github.com:<user>/<repo>.git`, the `owner/repo` shorthand, or a local path) and optionally **Git Branch / Profile** (leave empty to use the repository default branch).
-3. Upload and download your settings as usual.
+2. To create a private repository on GitHub.com or GitLab.com, leave **Git Repository URL** blank and choose a provider on your first upload. Enter a repository name and a token with permission to create private repositories. The extension uses this token only for the creation request.
+3. To use an existing repository, set **Git Repository URL** (for example `https://github.com/<user>/<repo>.git`, `git@github.com:<user>/<repo>.git`, the `owner/repo` shorthand, or a local path) and optionally **Git Branch / Profile** (leave empty to use the repository default branch).
+4. Upload once to create the settings manifest before downloading on another machine. Use a dedicated, trusted repository. Settings and extensions can affect how your editor runs.
 
 How it works:
 
 - **Upload** collects the same files as the gist sync, writes them into a local working copy (kept under the extension global storage, never inside the synced `User` folder), commits and pushes them. Files that you deleted locally are removed from the repository as well.
 - **Download** fetches the repository and resets the working copy to the remote branch (a force pull), then applies the files to the `User` folder - the same pipeline as the gist download.
 - **Branch profiles**: keep machine-specific settings in different branches (for example `master` and `office`) of the same repository. The branch is stored per machine in `syncLocalSettings.json` (`gitSettings.branch`).
-- **Authentication**: for private GitHub and GitLab repositories, the access token from the global settings is injected into HTTPS URLs automatically. For SSH URLs, configure your SSH keys as usual. GitHub Enterprise and self-hosted GitLab work by simply using their URLs.
+- **Authentication**: configure a Git credential helper for HTTPS or an SSH key for SSH URLs, including on self-hosted servers. The extension does not use your gist token for Git. Keep credentials out of the repository URL. If a previous build stored a token in the origin URL, revoke it and reset the local sync cache.
 - Switching **Sync Method** back to `GitHub Gist` stops the repository sync. The git working copy stays under global storage and is never uploaded as part of the gist.
 
 The git command line executable must be installed and available on your `PATH`.

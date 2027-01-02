@@ -243,6 +243,19 @@ describe("GitRepositoryService", function () {
     expect(machine.savedCustom.length).to.equals(1);
   });
 
+  it("sorts uploaded JSON in memory without modifying user files", async () => {
+    const remote = await createBareRemote();
+    const machine = await createMachine(remote, "");
+    machine.extConfig.sortAlphabetically = true;
+    const settings = path.join(machine.userFolder, "settings.json");
+    const content = '{"z":false,"a":true}';
+    await fs.writeFile(settings, content);
+    await machine.service.Export();
+    const uploaded = await new GitClient().run(["show", "HEAD:settings.json"], remote);
+    expect(Object.keys(JSON.parse(uploaded))).to.deep.equal(["a", "z"]);
+    expect(await fs.readFile(settings, "utf8")).to.equal(content);
+  });
+
   it("should skip the upload when nothing changed", async () => {
     const remote = await createBareRemote();
     const machine = await createMachine(remote, "");
@@ -336,9 +349,12 @@ describe("GitRepositoryService", function () {
     await receiver.service.Import();
     const savedAfterFirst = receiver.savedCustom.length;
 
+    receiver.extConfig.autoUpload = true;
+    const before = receiver.watcherStarted;
     // Nothing changed remotely: the second download bails out early.
     await receiver.service.Import();
     expect(receiver.savedCustom.length).to.equals(savedAfterFirst);
+    expect(receiver.watcherStarted).to.equal(before + 1);
   });
 
   it("should sync through a named branch profile", async () => {
@@ -366,6 +382,47 @@ describe("GitRepositoryService", function () {
       "utf8"
     );
     expect(downloaded).to.equals('{"office": true}');
+  });
+
+  it("leaves local settings alone after a fetch failure", async () => {
+    const remote = await createBareRemote();
+    const machine = await createMachine(remote, "");
+    const settings = path.join(machine.userFolder, "settings.json");
+    await fs.writeFile(settings, SETTINGS_CONTENT);
+    await machine.service.Export();
+    await fs.writeFile(settings, "{}");
+    machine.extConfig.forceDownload = true;
+    await fs.rename(remote, remote + "-offline");
+    await machine.service.Import();
+    expect(await fs.readFile(settings, "utf8")).to.equal("{}");
+  });
+
+  it("does not reuse a different remote's working copy", async () => {
+    const remote = await createBareRemote();
+    const machine = await createMachine(remote, "");
+    await fs.writeFile(path.join(machine.userFolder, "settings.json"), SETTINGS_CONTENT);
+    await machine.service.Export();
+    const other = await createBareRemote();
+    machine.customConfig.gitSettings.repositoryUrl = other;
+    machine.extConfig.forceUpload = true;
+    await machine.service.Export();
+    expect(await new GitClient().run(["branch", "--list"], other)).to.equal("");
+  });
+
+  it("refuses an out-of-tree deletion in a remote manifest", async () => {
+    const remote = await createBareRemote();
+    const machine = await createMachine(remote, "");
+    const work = path.join(machine.storageFolder, "git-repository");
+    const keep = path.join(machine.storageFolder, "keep.json");
+    await fs.writeFile(keep, "keep");
+    await machine.service.Export();
+    const git = new GitClient();
+    await fs.writeFile(path.join(work, "cloudSettings"), JSON.stringify({files:["../keep.json"]}));
+    await git.addPaths(work, ["cloudSettings"]);
+    await git.commit(work, "invalid manifest");
+    await git.push(work, "master");
+    await machine.service.Export();
+    expect(await fs.readFile(keep, "utf8")).to.equal("keep");
   });
 
   it("should ask for the url when none is configured", async () => {

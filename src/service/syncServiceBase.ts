@@ -165,24 +165,22 @@ export abstract class SyncServiceBase implements ISyncService {
     allSettingFiles.push(file);
 
     if (syncSetting.sortAlphabetically) {
-      try {
-        for (const settingFile of allSettingFiles) {
-          const content = await FileService.ReadFile(settingFile.fileName);
-          const jsonFile = JSON.parse(content);
-          const sortedJSONFile = {};
-          const sortedData = Object.keys(content).sort();
-
-          sortedData.forEach(data => {
-            sortedJSONFile[data] = jsonFile[data];
-          });
-          await FileService.WriteFile(
-            settingFile.fileName,
-            JSON.stringify(sortedJSONFile)
-          );
+      for (const file of allSettingFiles) {
+        if (!file.gistName.endsWith(".json")) continue;
+        try {
+          const value = JSON.parse(file.content);
+          if (value && typeof value === "object" && !Array.isArray(value)) {
+            const sorted: Record<string, unknown> = Object.create(null);
+            Object.keys(value)
+              .sort()
+              .forEach(key => {
+                sorted[key] = value[key];
+              });
+            file.content = JSON.stringify(sorted, null, 2);
+          }
+        } catch {
+          // VS Code also accepts JSON with comments. Preserve that text.
         }
-      } catch (err) {
-        Commons.LogException(err, this.state.commons.ERROR_MESSAGE, true);
-        return null;
       }
     }
 

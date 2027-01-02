@@ -1,8 +1,25 @@
 import { expect } from "chai";
+import * as fs from "fs-extra";
+import * as os from "os";
+import * as path from "path";
 
 import GitPathUtil from "../../src/service/git/gitPath.util";
 
 describe("GitPathUtil", () => {
+  it("rejects ambiguous names, local config, directories and symbolic links", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "settings-path-"));
+    try {
+      await fs.ensureDir(path.join(root, "real"));
+      await fs.symlink(path.join(root, "real"), path.join(root, "alias"), "junction");
+      for (const name of ["../keep", "/absolute", ".git/config", "syncLocalSettings.json", "a\\b", "a|b", "real", "alias/settings.json"]) {
+        const valid = await GitPathUtil.validateFile(root, name).then(() => true, () => false);
+        expect(valid, name).to.equal(false);
+      }
+    } finally {
+      await fs.remove(root);
+    }
+  });
+
   describe("toRepositoryPath", () => {
     it("should keep single segment names unchanged", () => {
       expect(GitPathUtil.toRepositoryPath("settings.json")).to.equals(

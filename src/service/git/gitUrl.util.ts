@@ -1,46 +1,43 @@
-/**
- * Pure helpers for normalizing Git repository URLs and building
- * authenticated URLs from a stored access token.
- */
+import * as path from "path";
+import { URL } from "url";
+
 export default class GitUrlUtil {
-  /**
-   * Expand "owner/repo" shorthand to a full GitHub URL.
-   * Anything that already looks like a URL, ssh URL, file URL or
-   * local path is returned unchanged.
-   */
   public static expandShorthand(url: string): string {
     const trimmed = (url || "").trim();
-    if (trimmed === "") {
-      return trimmed;
-    }
-    if (/^[\w.-]+\/[\w.-]+$/.test(trimmed)) {
-      return `https://github.com/${trimmed}.git`;
+    if (/^[\w][\w.-]*\/[\w.-]+$/.test(trimmed)) {
+      return (
+        "https://github.com/" +
+        trimmed +
+        (trimmed.endsWith(".git") ? "" : ".git")
+      );
     }
     return trimmed;
   }
 
-  /**
-   * Inject an access token into an https URL so private repositories
-   * can be cloned/fetched/pushed without an interactive credential prompt.
-   * GitHub hosts use "x-access-token", GitLab hosts use "oauth2".
-   * URLs that already carry user info, non-http schemes or hosts that
-   * are neither GitHub nor GitLab are returned unchanged.
-   */
-  public static withToken(url: string, token: string): string {
-    const target = (url || "").trim();
-    const accessToken = (token || "").trim();
-    if (target === "" || accessToken === "") {
-      return target;
+  // Authentication belongs to Git's credential helper or SSH agent. Never
+  // attach a gist token to a remote or persist credentials supplied in URLs.
+  public static isValid(target: string): boolean {
+    if (!target || /^-|[\r\n]/.test(target)) {
+      return false;
     }
-    const match = /^(https:\/\/)([^@/]+@)?(.+)$/i.exec(target);
-    if (!match) {
-      return target;
+    if (
+      path.isAbsolute(target) ||
+      /^[a-z]:[\\/]/i.test(target) ||
+      /^\.{1,2}[\\/]/.test(target)
+    ) {
+      return true;
     }
-    const host = match[3].split("/")[0].toLowerCase();
-    if (host.indexOf("github") === -1 && host.indexOf("gitlab") === -1) {
-      return target;
+    if (/^[\w.-]+@[\w.-]+:[^:]/.test(target)) {
+      return true;
     }
-    const user = host.indexOf("gitlab") === -1 ? "x-access-token" : "oauth2";
-    return `${match[1]}${user}:${accessToken}@${match[3]}`;
+    if (!/^(https|ssh|file):\/\//i.test(target) || /[?#\\]/.test(target)) {
+      return false;
+    }
+    try {
+      const url = new URL(target);
+      return !url.password && (!url.username || url.protocol === "ssh:");
+    } catch {
+      return false;
+    }
   }
 }

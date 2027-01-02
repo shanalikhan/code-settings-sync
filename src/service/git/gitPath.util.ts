@@ -1,3 +1,6 @@
+import * as fs from "fs-extra";
+import * as path from "path";
+
 import { FileService } from "../file.service";
 
 /**
@@ -7,6 +10,37 @@ import { FileService } from "../file.service";
  */
 export default class GitPathUtil {
   public static readonly CUSTOMIZED_SYNC_FOLDER = "customized_sync";
+
+  // Reject ambiguous separators and check every existing component, including
+  // the leaf, before using files from a remote manifest or checkout.
+  public static async validateFile(root: string, name: string): Promise<void> {
+    const parts = name.split("/");
+    if (
+      parts.some(
+        part =>
+          !part ||
+          /[\\|:\r\n]|[. ]$/.test(part) ||
+          /^(\.git|syncLocalSettings\.json|globalStorage)$/i.test(part)
+      )
+    ) {
+      throw new Error("Invalid Settings Sync file path");
+    }
+    let current = root;
+    for (let i = 0; i < parts.length; i++) {
+      current = path.join(current, parts[i]);
+      try {
+        const stat = await fs.lstat(current);
+        if (i === parts.length - 1 ? !stat.isFile() : !stat.isDirectory()) {
+          throw new Error(
+            "Settings Sync requires regular files and directories"
+          );
+        }
+      } catch (err) {
+        if (err.code === "ENOENT") return;
+        throw err;
+      }
+    }
+  }
 
   public static toRepositoryPath(gistName: string): string {
     return (gistName || "")

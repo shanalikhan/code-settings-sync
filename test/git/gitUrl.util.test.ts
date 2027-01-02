@@ -37,47 +37,30 @@ describe("GitUrlUtil", () => {
     });
   });
 
-  describe("withToken", () => {
-    it("should inject the token for GitHub hosts", () => {
-      expect(
-        GitUrlUtil.withToken(
-          "https://github.com/octocat/settings.git",
-          "abc123"
-        )
-      ).to.equals("https://x-access-token:abc123@github.com/octocat/settings.git");
-    });
+  it("accepts Git URLs and keeps explicit local paths local", () => {
+    for (const url of [
+      "./settings",
+      "../settings",
+      "/home/user/repo",
+      "file:///tmp/settings",
+      "git@github.com:user/settings",
+      "ssh://git@example.com/settings",
+      "https://gitlab.com/user/settings"
+    ]) {
+      expect(GitUrlUtil.expandShorthand(url)).to.equal(url);
+      expect(GitUrlUtil.isValid(url)).to.equal(true);
+    }
+  });
 
-    it("should inject the token for GitLab hosts", () => {
-      expect(
-        GitUrlUtil.withToken(
-          "https://gitlab.com/group/project.git",
-          "abc123"
-        )
-      ).to.equals("https://oauth2:abc123@gitlab.com/group/project.git");
-    });
-
-    it("should leave other hosts alone", () => {
-      expect(
-        GitUrlUtil.withToken("https://example.com/repo.git", "abc123")
-      ).to.equals("https://example.com/repo.git");
-    });
-
-    it("should leave ssh and local URLs alone", () => {
-      expect(
-        GitUrlUtil.withToken("git@github.com:octocat/settings.git", "abc123")
-      ).to.equals("git@github.com:octocat/settings.git");
-      expect(GitUrlUtil.withToken("/home/user/dotfiles", "abc123")).to.equals(
-        "/home/user/dotfiles"
-      );
-    });
-
-    it("should return the url unchanged when the token is empty", () => {
-      expect(
-        GitUrlUtil.withToken("https://github.com/octocat/settings.git", "")
-      ).to.equals("https://github.com/octocat/settings.git");
-      expect(
-        GitUrlUtil.withToken("https://github.com/octocat/settings.git", null)
-      ).to.equals("https://github.com/octocat/settings.git");
-    });
+  it("rejects credentials, options and unsupported transports", () => {
+    for (const url of [
+      "https://user:secret@github.com/repo",
+      "https://example.com/repo?token=value",
+      "http://example.com/settings",
+      "--help",
+      "other::settings"
+    ]) {
+      expect(GitUrlUtil.isValid(url)).to.equal(false);
+    }
   });
 });
