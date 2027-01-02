@@ -173,6 +173,7 @@ You can customize the sync:
 3. Replace the code settings after downloading.
 4. Change the Gist description while creating new one in github.
 5. Configure GitHub Enterprise Url
+6. Use a Git repository instead of a Gist
 ```
 
 ```json
@@ -207,7 +208,12 @@ You can customize the sync:
     "customFiles": {},
     "hostName": null,
     "universalKeybindings": false,
-    "autoUploadDelay": 20
+    "autoUploadDelay": 20,
+    "syncMethod": "gist",
+    "repositoryUrl": "",
+    "repositoryBranch": "master",
+    "repositoryToken": "",
+    "repositoryCommit": null
 }
 ```
 
@@ -254,6 +260,21 @@ You may turn it off in order to make a upload and download process clean and qui
 
 Select Command **"Sync : Advanced Options > Show Summary Page On Upload / Download"** command to Turn ON / OFF the auto download.
 
+
+### Git Repository
+
+Settings can be stored in a branch of a Git repository on GitHub, GitLab or any other server instead of a Gist. Every upload is a commit, so you can see what has changed and go back.
+
+Select Command **"Sync : Advanced Options > Choose Gist or Git Repository"**, or the link on the welcome page. You can use an existing repository or create a private one on GitHub or GitLab, including GitHub Enterprise and self-managed GitLab servers. After that, upload and download work the same as with a Gist.
+
+- [Git](https://git-scm.com) 2.31 or later has to be installed.
+- **Token:** For HTTPS you can enter an access token (scope `repo` on GitHub, `api` or `write_repository` on GitLab). It is stored in `syncLocalSettings.json`, which is not uploaded. Leave it empty to use SSH or the credentials saved in Git.
+- **Branches:** Use different branches for different profiles, for example `master` and `office`. Change the branch on the settings page, then download. A new branch is created by the first upload and starts from the default branch.
+- **Files:** Settings Sync only uses the folders `vscode/User` and `vscode/CustomFiles`. Other files in the repository are left alone.
+- **Upload** replaces the settings in the branch, but never its history. You are asked first if the branch contains settings that you have not downloaded, unless Force Upload is turned on.
+- **Going back:** Revert the commit in the repository, then download.
+
+"Share Settings with Public GIST" still creates a Gist.
 
 ### Custom Sync
 

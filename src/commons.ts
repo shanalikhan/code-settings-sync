@@ -1,5 +1,6 @@
 "use strict";
 import * as vscode from "vscode";
+import { SyncMethod } from "./enums";
 import { Environment } from "./environmentPath";
 import localize from "./localize";
 import { CustomConfig } from "./models/customConfig.model";
@@ -456,22 +457,32 @@ export default class Commons {
     );
     outputChannel.appendLine(`Version: ${Environment.getVersion()}`);
     outputChannel.appendLine(`--------------------`);
-    outputChannel.appendLine(
-      `GitHub Token: ${
-        syncSettings.customConfig.token
-          ? syncSettings.customConfig.token.slice(0, 4) + "**********"
-          : "Anonymous"
-      }`
-    );
-    outputChannel.appendLine(`GitHub Gist: ${syncSettings.extConfig.gist}`);
-    outputChannel.appendLine(
-      `GitHub Gist Type: ${syncSettings.publicGist ? "Public" : "Secret"}`
-    );
-    outputChannel.appendLine(``);
-    if (!syncSettings.customConfig.token) {
+    if (
+      syncSettings.customConfig.syncMethod === SyncMethod.Repository &&
+      !syncSettings.publicGist
+    ) {
+      const { repositoryUrl, repositoryBranch } = syncSettings.customConfig;
+      outputChannel.appendLine(`Git Repository: ${repositoryUrl}`);
+      outputChannel.appendLine(`Branch: ${repositoryBranch}`);
+      outputChannel.appendLine(``);
+    } else {
       outputChannel.appendLine(
-        `Anonymous Gist cannot be edited, the extension will always create a new one during upload.`
+        `GitHub Token: ${
+          syncSettings.customConfig.token
+            ? syncSettings.customConfig.token.slice(0, 4) + "**********"
+            : "Anonymous"
+        }`
       );
+      outputChannel.appendLine(`GitHub Gist: ${syncSettings.extConfig.gist}`);
+      outputChannel.appendLine(
+        `GitHub Gist Type: ${syncSettings.publicGist ? "Public" : "Secret"}`
+      );
+      outputChannel.appendLine(``);
+      if (!syncSettings.customConfig.token) {
+        outputChannel.appendLine(
+          `Anonymous Gist cannot be edited, the extension will always create a new one during upload.`
+        );
+      }
     }
     outputChannel.appendLine(
       `Restarting Visual Studio Code may be required to apply color and file icon theme.`
