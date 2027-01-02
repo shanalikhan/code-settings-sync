@@ -6,6 +6,7 @@ import Commons from "../commons";
 import localize from "../localize";
 import { CustomConfig } from "../models/customConfig.model";
 import { ExtensionConfig } from "../models/extensionConfig.model";
+import { SyncMethod } from "../enums/syncMethod.enum";
 import { UISettingType } from "../models/settingType.model";
 import { IWebview } from "../models/webview.model";
 import { state } from "../state";
@@ -87,6 +88,34 @@ export class WebviewService {
       placeholder: "",
       type: UISettingType.Checkbox,
       correspondingSetting: "githubSettings.openTokenLink"
+    },
+    {
+      name: localize("ext.globalConfig.syncMethod.name"),
+      placeholder: "",
+      type: UISettingType.Select,
+      correspondingSetting: "syncMethod",
+      options: [
+        {
+          label: localize("ext.globalConfig.syncMethod.optionGist"),
+          value: SyncMethod.GitHubGist
+        },
+        {
+          label: localize("ext.globalConfig.syncMethod.optionGitRepository"),
+          value: SyncMethod.GitRepository
+        }
+      ]
+    },
+    {
+      name: localize("ext.globalConfig.gitRepositoryUrl.name"),
+      placeholder: localize("ext.globalConfig.gitRepositoryUrl.placeholder"),
+      type: UISettingType.TextInput,
+      correspondingSetting: "gitSettings.repositoryUrl"
+    },
+    {
+      name: localize("ext.globalConfig.gitBranch.name"),
+      placeholder: localize("ext.globalConfig.gitBranch.placeholder"),
+      type: UISettingType.TextInput,
+      correspondingSetting: "gitSettings.branch"
     }
   ];
 

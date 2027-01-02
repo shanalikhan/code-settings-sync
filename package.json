@@ -152,7 +152,7 @@
     "postinstall": "node ./node_modules/vscode/bin/install",
     "lint-eslint": "eslint --max-warnings 0 --ignore-path .gitignore --ext .js,.jsx,.ts,.tsx src",
     "format-eslint": "npm run lint-eslint --fix",
-    "test": "npm run lint-eslint && tsc -p ./ && mocha --recursive \"./out/test/**/*.js\""
+    "test": "npm run lint-eslint && tsc -p ./ && mocha --require ./out/test/setup.js --recursive \"./out/test/**/*.js\""
   },
   "devDependencies": {
     "@types/chai": "4.2.5",
@@ -176,7 +176,7 @@
     "mocha": "^6.2.2",
     "prettier": "^1.19.1",
     "ts-loader": "^6.2.1",
-    "typescript": "^3.7.2",
+    "typescript": "^4.9.5",
     "vscode": "^1.1.36",
     "webpack": "^4.41.2",
     "webpack-cli": "^3.3.10",

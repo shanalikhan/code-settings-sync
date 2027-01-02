@@ -166,6 +166,7 @@ You can customize the sync as follows:
 3. Replace the code settings after downloading.
 4. Change the gist description while creating new one in GitHub.
 5. Configure GitHub Enterprise Url.
+6. Choose the sync method (GitHub gist or a plain Git repository) and configure the repository URL and branch.
 
 ```json
 {
@@ -197,7 +198,14 @@ You can customize the sync as follows:
   "customFiles": {},
   "hostName": null,
   "universalKeybindings": false,
-  "autoUploadDelay": 20
+  "autoUploadDelay": 20,
+  "syncMethod": "GitHubGist",
+  "gitSettings": {
+    "repositoryUrl": "",
+    "branch": "",
+    "lastUpload": null,
+    "lastDownload": null
+  }
 }
 ```
 
@@ -257,6 +265,25 @@ You can even manage which settings you want to ignore from being uploaded or dow
 ### Share Settings Across Teams & Users
 
 If you are looking to share your settings. Read the details [here](https://dev.to/shanalikhan/how-to-share-your-visual-studio-code-settings-and-extensions-39k). Settings Sync needs to create new public GitHub gist to share your settings with other users.
+
+### Sync Through a Git Repository
+
+Instead of a GitHub gist, your settings can be synced through a plain Git repository - GitHub, GitHub Enterprise, GitLab, any other git host, or even a local path / network share.
+
+1. Open **Sync: Settings Page** and set **Sync Method** to `Git Repository` in the Global Settings column.
+2. To create a private repository on GitHub.com or GitLab.com, leave **Git Repository URL** blank and choose a provider on your first upload. Enter a repository name and a token with permission to create private repositories. The extension uses this token only for the creation request.
+3. To use an existing repository, set **Git Repository URL** (for example `https://github.com/<user>/<repo>.git`, `git@github.com:<user>/<repo>.git`, the `owner/repo` shorthand, or a local path) and optionally **Git Branch / Profile** (leave empty to use the repository default branch).
+4. Upload once to create the settings manifest before downloading on another machine. Use a dedicated, trusted repository. Settings and extensions can affect how your editor runs.
+
+How it works:
+
+- **Upload** collects the same files as the gist sync, writes them into a local working copy (kept under the extension global storage, never inside the synced `User` folder), commits and pushes them. Files that you deleted locally are removed from the repository as well.
+- **Download** fetches the repository and resets the working copy to the remote branch (a force pull), then applies the files to the `User` folder - the same pipeline as the gist download.
+- **Branch profiles**: keep machine-specific settings in different branches (for example `master` and `office`) of the same repository. The branch is stored per machine in `syncLocalSettings.json` (`gitSettings.branch`).
+- **Authentication**: configure a Git credential helper for HTTPS or an SSH key for SSH URLs, including on self-hosted servers. The extension does not use your gist token for Git. Keep credentials out of the repository URL. If a previous build stored a token in the origin URL, revoke it and reset the local sync cache.
+- Switching **Sync Method** back to `GitHub Gist` stops the repository sync. The git working copy stays under global storage and is never uploaded as part of the gist.
+
+The git command line executable must be installed and available on your `PATH`.
 
 ### Troubleshooting
 

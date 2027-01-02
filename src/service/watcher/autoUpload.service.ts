@@ -92,7 +92,7 @@ export class AutoUploadService {
     vscode.window.setStatusBarMessage(
       localize("common.info.initAutoUpload").replace(
         "{0}",
-        customSettings.autoUploadDelay
+        String(customSettings.autoUploadDelay)
       ),
       5000
     );
