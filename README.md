@@ -156,6 +156,7 @@ You can customize the settings in gist settings like:
     "sync.forceDownload": false,
     "sync.forceUpload": false,
     "sync.quietSync": false,
+    "sync.reviewChanges": true,
     "sync.removeExtensions": true,
     "sync.syncExtensions": true
 ```
@@ -246,6 +247,12 @@ Force Upload is **disabled by default**. By default, extension won't upload the 
 Please make sure you have valid github Token and Gist available to make it work properly.
 
 Select Command **"Sync : Advanced Options > Toggle Force Upload"** command to Turn ON / OFF the force upload.
+
+### Review Changes
+
+Before uploading or downloading, the files that will be added, modified or deleted are listed. Select a file to compare both versions, then confirm or press `Esc` to cancel. Only these files are uploaded or written, and only these are shown in the summary. Auto upload and auto download do not ask.
+
+The review is **enabled by default**. Set `sync.reviewChanges` to `false` to upload and download without it.
 
 ### Toggle Summary
 

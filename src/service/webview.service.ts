@@ -134,6 +134,13 @@ export class WebviewService {
       tooltip: localize("ext.config.quietSync")
     },
     {
+      name: localize("ext.config.reviewChanges.name"),
+      placeholder: "",
+      type: UISettingType.Checkbox,
+      correspondingSetting: "reviewChanges",
+      tooltip: localize("ext.config.reviewChanges")
+    },
+    {
       name: localize("ext.config.removeExtensions.name"),
       placeholder: "",
       type: UISettingType.Checkbox,
