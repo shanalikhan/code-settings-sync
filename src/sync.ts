@@ -2,7 +2,7 @@ import * as fs from "fs-extra";
 import * as vscode from "vscode";
 
 import Commons from "./commons";
-import { OsType } from "./enums";
+import { OsType, SyncMethod } from "./enums";
 import localize from "./localize";
 import * as lockfile from "./lockfile";
 import { CloudSettings } from "./models/cloudSettings.model";
@@ -11,6 +11,7 @@ import { ExtensionConfig } from "./models/extensionConfig.model";
 import { LocalConfig } from "./models/localConfig.model";
 import PragmaUtil from "./pragmaUtil";
 import { File, FileService } from "./service/file.service";
+import { FileSystemService, IFolderFiles } from "./service/fileSystem.service";
 import { GitHubService } from "./service/github.service";
 import { ExtensionInformation, PluginService } from "./service/plugin.service";
 import { state } from "./state";
@@ -27,10 +28,15 @@ export class Sync {
     const startUpCustomSetting = await state.commons.GetCustomSettings();
 
     if (startUpSetting) {
-      const tokenAvailable: boolean =
-        startUpCustomSetting.token != null && startUpCustomSetting.token !== "";
-      const gistAvailable: boolean =
-        startUpSetting.gist != null && startUpSetting.gist !== "";
+      const useFolder =
+        startUpCustomSetting.syncMethod === SyncMethod.FileSystem;
+      const tokenAvailable: boolean = useFolder
+        ? !!startUpCustomSetting.folderPath
+        : startUpCustomSetting.token != null &&
+          startUpCustomSetting.token !== "";
+      const gistAvailable: boolean = useFolder
+        ? !!startUpCustomSetting.folderPath
+        : startUpSetting.gist != null && startUpSetting.gist !== "";
 
       if (!startUpCustomSetting.downloadPublicGist && !tokenAvailable) {
         if (state.commons.webviewService.IsLandingPageEnabled()) {
@@ -63,7 +69,7 @@ export class Sync {
     }
   }
   /**
-   * Upload setting to github gist
+   * Upload setting to github gist or the selected folder
    */
   public async upload(optArgument?: string): Promise<void> {
     // @ts-ignore
@@ -71,7 +77,19 @@ export class Sync {
     let github: GitHubService = null;
     const localConfig = await state.commons.InitalizeSettings();
 
-    if (!localConfig.customConfig.token) {
+    // Sharing always creates a public gist.
+    const useFolder =
+      localConfig.customConfig.syncMethod === SyncMethod.FileSystem &&
+      optArgument !== "publicGIST";
+
+    if (useFolder) {
+      if (!localConfig.customConfig.folderPath) {
+        if (await state.commons.SelectFolder()) {
+          await this.upload();
+        }
+        return;
+      }
+    } else if (!localConfig.customConfig.token) {
       state.commons.webviewService.OpenLandingPage("extension.updateSettings");
       return;
     }
@@ -88,10 +106,12 @@ export class Sync {
         localConfig.publicGist = true;
       }
 
-      github = new GitHubService(
-        localConfig.customConfig.token,
-        localConfig.customConfig.githubEnterpriseUrl
-      );
+      if (!useFolder) {
+        github = new GitHubService(
+          localConfig.customConfig.token,
+          localConfig.customConfig.githubEnterpriseUrl
+        );
+      }
 
       await startGitProcess.call(
         this,
@@ -99,8 +119,16 @@ export class Sync {
         localConfig.customConfig
       );
     } catch (error) {
-      Commons.LogException(error, state.commons.ERROR_MESSAGE, true);
+      Commons.LogException(
+        error,
+        useFolder ? `Sync: ${error.message}` : state.commons.ERROR_MESSAGE,
+        true
+      );
       return;
+    } finally {
+      if (localConfig.extConfig.autoUpload) {
+        await state.commons.HandleStartWatching();
+      }
     }
 
     async function startGitProcess(
@@ -108,11 +136,16 @@ export class Sync {
       customSettings: CustomConfig
     ) {
       vscode.window.setStatusBarMessage(
-        localize("cmd.updateSettings.info.uploading"),
+        useFolder
+          ? localize(
+              "cmd.updateSettings.info.exporting",
+              customSettings.folderPath
+            )
+          : localize("cmd.updateSettings.info.uploading"),
         2000
       );
 
-      if (customSettings.downloadPublicGist) {
+      if (!useFolder && customSettings.downloadPublicGist) {
         if (customSettings.token == null || customSettings.token === "") {
           vscode.window.showInformationMessage(
             localize("cmd.updateSettings.warning.noToken")
@@ -218,6 +251,18 @@ export class Sync {
         }
       }
 
+      let completed: boolean = false;
+
+      let newGIST: boolean = false;
+
+      if (useFolder) {
+        completed = await uploadToFolder();
+        if (completed) {
+          await finishUpload();
+        }
+        return;
+      }
+
       const extProp = new CloudSettings();
       extProp.lastUpload = dateNow;
       const fileName: string = state.environment.FILE_CLOUDSETTINGS_NAME;
@@ -225,9 +270,6 @@ export class Sync {
       const file: File = new File(fileName, fileContent, "", fileName);
       allSettingFiles.push(file);
 
-      let completed: boolean = false;
-
-      let newGIST: boolean = false;
       try {
         if (syncSetting.gist == null || syncSetting.gist === "") {
           if (customSettings.askGistDescription) {
@@ -373,9 +415,48 @@ export class Sync {
       }
 
       if (completed) {
+        customSettings.lastUpload = dateNow;
+        customSettings.lastDownload = dateNow;
+        await finishUpload();
+      }
+
+      async function uploadToFolder(): Promise<boolean> {
+        const result = await new FileSystemService(customSettings).Upload(
+          allSettingFiles,
+          customSettings.folderHash,
+          async () => {
+            if (syncSetting.forceUpload) {
+              return true;
+            }
+            const yes = localize("common.button.yes");
+            const answer = await vscode.window.showInformationMessage(
+              localize("common.prompt.folderNewer"),
+              yes,
+              localize("common.button.no")
+            );
+            return answer === yes;
+          }
+        );
+        if (!result) {
+          vscode.window.setStatusBarMessage(
+            localize("cmd.updateSettings.info.uploadCanceled"),
+            3000
+          );
+          return false;
+        }
+        customSettings.folderHash = result.hash;
+        if (!result.changed) {
+          await state.commons.SetCustomSettings(customSettings);
+          vscode.window.setStatusBarMessage(
+            localize("cmd.updateSettings.info.gotLatestVersion"),
+            5000
+          );
+        }
+        return result.changed;
+      }
+
+      async function finishUpload() {
         try {
-          customSettings.lastUpload = dateNow;
-          customSettings.lastDownload = dateNow;
           await state.commons.SaveSettings(syncSetting);
           await state.commons.SetCustomSettings(customSettings);
           if (newGIST) {
@@ -410,9 +491,6 @@ export class Sync {
               5000
             );
           }
-          if (syncSetting.autoUpload) {
-            await state.commons.HandleStartWatching();
-          }
         } catch (err) {
           Commons.LogException(err, state.commons.ERROR_MESSAGE, true);
         }
@@ -420,12 +498,21 @@ export class Sync {
     }
   }
   /**
-   * Download setting from github gist
+   * Download setting from github gist or the selected folder
    */
   public async download(): Promise<void> {
     const localSettings: LocalConfig = await state.commons.InitalizeSettings();
+    const useFolder =
+      localSettings.customConfig.syncMethod === SyncMethod.FileSystem;
 
-    if (
+    if (useFolder) {
+      if (!localSettings.customConfig.folderPath) {
+        if (await state.commons.SelectFolder()) {
+          await this.download();
+        }
+        return;
+      }
+    } else if (
       localSettings.customConfig.downloadPublicGist
         ? !localSettings.extConfig.gist
         : !localSettings.customConfig.token || !localSettings.extConfig.gist
@@ -441,28 +528,61 @@ export class Sync {
     try {
       await StartDownload(localSettings.extConfig, localSettings.customConfig);
     } catch (err) {
-      Commons.LogException(err, state.commons.ERROR_MESSAGE, true);
+      Commons.LogException(
+        err,
+        useFolder ? `Sync: ${err.message}` : state.commons.ERROR_MESSAGE,
+        true
+      );
       return;
+    } finally {
+      if (localSettings.extConfig.autoUpload) {
+        await state.commons.HandleStartWatching();
+      }
     }
 
     async function StartDownload(
       syncSetting: ExtensionConfig,
       customSettings: CustomConfig
     ) {
-      const github = new GitHubService(
-        customSettings.token,
-        customSettings.githubEnterpriseUrl
-      );
       vscode.window.setStatusBarMessage("").dispose();
       vscode.window.setStatusBarMessage(
-        localize("cmd.downloadSettings.info.readdingOnline"),
+        useFolder
+          ? localize(
+              "cmd.downloadSettings.info.readingFolder",
+              customSettings.folderPath
+            )
+          : localize("cmd.downloadSettings.info.readdingOnline"),
         2000
       );
 
-      const res = await github.ReadGist(syncSetting.gist);
-
-      if (!res) {
-        return;
+      let res: { data: { files: IFolderFiles; public?: boolean } };
+      if (useFolder) {
+        const snapshot = await new FileSystemService(customSettings).Download(
+          syncSetting.forceDownload ? null : customSettings.folderHash
+        );
+        if (!snapshot) {
+          vscode.window.setStatusBarMessage("").dispose();
+          vscode.window.setStatusBarMessage(
+            localize("cmd.downloadSettings.info.gotLatestVersion"),
+            5000
+          );
+          return;
+        }
+        res = { data: snapshot };
+        customSettings.folderHash = snapshot.hash;
+        // The local settings are not the ones of the gist anymore.
+        customSettings.lastUpload = null;
+        customSettings.lastDownload = null;
+      } else {
+        const github = new GitHubService(
+          customSettings.token,
+          customSettings.githubEnterpriseUrl
+        );
+        res = await github.ReadGist(syncSetting.gist);
+        if (!res) {
+          return;
+        }
+        customSettings.folderHash = null;
       }
 
       let addedExtensions: ExtensionInformation[] = [];
@@ -722,9 +842,6 @@ export class Sync {
             5000
           );
         }
-        if (syncSetting.autoUpload) {
-          await state.commons.HandleStartWatching();
-        }
       } else {
         vscode.window.showErrorMessage(
           localize("cmd.downloadSettings.error.unableSave")
@@ -809,13 +926,18 @@ export class Sync {
         });
     }
     const localSetting: LocalConfig = new LocalConfig();
-    const tokenAvailable: boolean =
-      customSettings.token != null && customSettings.token !== "";
-    const gistAvailable: boolean = setting.gist != null && setting.gist !== "";
+    const useFolder = customSettings.syncMethod === SyncMethod.FileSystem;
+    const tokenAvailable: boolean = useFolder
+      ? !!customSettings.folderPath
+      : customSettings.token != null && customSettings.token !== "";
+    const gistAvailable: boolean = useFolder
+      ? !!customSettings.folderPath
+      : setting.gist != null && setting.gist !== "";
 
     const items: string[] = [
       "cmd.otherOptions.openSettingsPage",
       "cmd.otherOptions.editLocalSetting",
+      "cmd.otherOptions.syncMethod",
       "cmd.otherOptions.shareSetting",
       "cmd.otherOptions.downloadSetting",
       "cmd.otherOptions.toggleForceDownload",
@@ -859,6 +981,9 @@ export class Sync {
         );
       },
       async () => {
+        await state.commons.SelectSyncMethod();
+      },
+      async () => {
         // share public gist
         const answer = await vscode.window.showInformationMessage(
           localize("cmd.otherOptions.shareSetting.beforeConfirm"),
@@ -878,6 +1003,7 @@ export class Sync {
         // Download Settings from Public GIST
         selectedItem = 2;
         customSettings.downloadPublicGist = true;
+        customSettings.syncMethod = SyncMethod.Gist;
         settingChanged = true;
         await state.commons.SetCustomSettings(customSettings);
       },
@@ -952,7 +1078,7 @@ export class Sync {
       },
       async () => {
         // Import customized sync file to workspace
-        const customFiles = await this.getCustomFilesFromGist(
+        const customFiles = await this.getRemoteCustomFiles(
           customSettings,
           setting
         );
@@ -1107,29 +1233,36 @@ export class Sync {
     }
   }
 
-  private async getCustomFilesFromGist(
+  private async getRemoteCustomFiles(
     customSettings: CustomConfig,
     syncSetting: ExtensionConfig
   ): Promise<File[]> {
-    const github = new GitHubService(
-      customSettings.token,
-      customSettings.githubEnterpriseUrl
-    );
-    const res = await github.ReadGist(syncSetting.gist);
-    if (!res) {
-      return [];
+    let files: IFolderFiles;
+    if (customSettings.syncMethod === SyncMethod.FileSystem) {
+      const folder = new FileSystemService(customSettings);
+      files = (await folder.Download(null)).files;
+    } else {
+      const github = new GitHubService(
+        customSettings.token,
+        customSettings.githubEnterpriseUrl
+      );
+      const res = await github.ReadGist(syncSetting.gist);
+      if (!res) {
+        return [];
+      }
+      files = res.data.files;
     }
-    const keys = Object.keys(res.data.files);
+    const keys = Object.keys(files);
     const customFiles: File[] = [];
     keys.forEach(gistName => {
-      if (res.data.files[gistName]) {
-        if (res.data.files[gistName].content) {
+      if (files[gistName]) {
+        if (files[gistName].content) {
           const prefix = FileService.CUSTOMIZED_SYNC_PREFIX;
           if (gistName.indexOf(prefix) > -1) {
             const fileName = gistName.split(prefix).join(""); // |customized_sync|.htmlhintrc => .htmlhintrc
             const f: File = new File(
               fileName,
-              res.data.files[gistName].content,
+              files[gistName].content,
               fileName in customSettings.customFiles
                 ? customSettings.customFiles[fileName]
                 : null,
